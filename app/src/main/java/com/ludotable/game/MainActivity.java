@@ -1,0 +1,241 @@
+package com.ludotable.game;
+
+import android.annotation.SuppressLint;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AppCompatActivity;
+
+public class MainActivity extends AppCompatActivity {
+
+    private static final String LIGHT_BG = "#FDF9F1";
+    private static final String DARK_BG = "#14130F";
+    private static final String START_URL = "file:///android_asset/www/index.html";
+
+    private FrameLayout rootContainer;
+    private WebView webView;
+    private boolean currentDark = false;
+
+    @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        rootContainer = new FrameLayout(this);
+        rootContainer.setLayoutParams(new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        // Respect status bar, navigation bar, and display cutout insets on Android 7 to 16
+        rootContainer.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                );
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            } else {
+                //noinspection deprecation
+                v.setPadding(
+                    insets.getSystemWindowInsetLeft(),
+                    insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),
+                    insets.getSystemWindowInsetBottom()
+                );
+            }
+            return insets;
+        });
+
+        webView = new WebView(this);
+        webView.setLayoutParams(new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(false);
+        settings.setAllowFileAccess(true);
+        settings.setAllowContentAccess(false);
+        settings.setBlockNetworkLoads(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setTextZoom(100);
+
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request != null ? request.getUrl() : null;
+                String url = uri != null ? uri.toString() : "";
+                if (url.startsWith("file:///android_asset/")) {
+                    return false;
+                }
+                if (uri != null && "https".equalsIgnoreCase(uri.getScheme())) {
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                        intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                        startActivity(intent);
+                    } catch (ActivityNotFoundException ignored) {
+                        // No handler available; stay inside WebView without navigating
+                    }
+                    return true;
+                }
+                // Block all other schemes
+                return true;
+            }
+        });
+
+        webView.addJavascriptInterface(new LudoAndroidBridge(this), "AndroidBridge");
+
+        rootContainer.addView(webView);
+        setContentView(rootContainer);
+
+        // Apply initial theme based on saved SharedPreferences before first paint
+        String savedSettings = getSharedPreferences("ludo_table_prefs", MODE_PRIVATE)
+            .getString("ludo_settings", "");
+        boolean startDark = savedSettings != null && savedSettings.contains("\"darkTheme\":true");
+        applySystemTheme(startDark);
+
+        if (savedInstanceState == null) {
+            webView.loadUrl(START_URL);
+        } else {
+            webView.restoreState(savedInstanceState);
+        }
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                        "if (window.LudoApp && window.LudoApp.handleBack) { window.LudoApp.handleBack(); } else { 'exit'; }",
+                        value -> {
+                            if ("\"exit\"".equals(value) || "null".equals(value)) {
+                                finish();
+                            }
+                        }
+                    );
+                } else {
+                    finish();
+                }
+            }
+        });
+    }
+
+    public void applySystemTheme(boolean isDark) {
+        currentDark = isDark;
+        int bgColor = Color.parseColor(isDark ? DARK_BG : LIGHT_BG);
+        if (rootContainer != null) rootContainer.setBackgroundColor(bgColor);
+        if (webView != null) webView.setBackgroundColor(bgColor);
+
+        Window window = getWindow();
+        if (window == null) return;
+        window.getDecorView().setBackgroundColor(bgColor);
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            //noinspection deprecation
+            window.setStatusBarColor(bgColor);
+            //noinspection deprecation
+            window.setNavigationBarColor(bgColor);
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(isDark ? 0 : mask, mask);
+            }
+        } else {
+            View decor = window.getDecorView();
+            //noinspection deprecation
+            int flags = decor.getSystemUiVisibility();
+            if (isDark) {
+                //noinspection deprecation
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    //noinspection deprecation
+                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+            } else {
+                //noinspection deprecation
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    //noinspection deprecation
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+            }
+            //noinspection deprecation
+            decor.setSystemUiVisibility(flags);
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (webView != null) {
+            webView.saveState(outState);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (getWindow() != null) {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        if (webView != null) {
+            webView.evaluateJavascript("if (window.LudoApp && window.LudoApp.onPause) window.LudoApp.onPause();", null);
+            webView.onPause();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+            webView.evaluateJavascript("if (window.LudoApp && window.LudoApp.onResume) window.LudoApp.onResume();", null);
+        }
+        applySystemTheme(currentDark);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (webView != null) {
+            webView.stopLoading();
+            webView.removeJavascriptInterface("AndroidBridge");
+            if (rootContainer != null) rootContainer.removeView(webView);
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+}

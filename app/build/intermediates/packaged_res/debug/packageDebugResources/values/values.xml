@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ludo_ink">#1C1C17</color>
+    <color name="ludo_primary">#005535</color>
+    <color name="ludo_surface">#FDF9F1</color>
+    <string name="app_name">LudoX</string>
+    <style name="Theme.LudoTable" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/ludo_surface</item>
+        <item name="android:colorBackground">@color/ludo_surface</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

@@ -1,0 +1,2164 @@
+(function () {
+  'use strict';
+
+  const S = window.LudoStorage;
+  const E = window.LudoEngine;
+  const A = window.LudoAudio;
+  const I = window.LudoIcons;
+
+  const AVATARS = ['crown', 'pets', 'star', 'bolt', 'sports_esports'];
+  const BOT_NAMES = ['Mia', 'Aria', 'Kai', 'Noah'];
+  const DIFF_COPY = {
+    Easy: 'Easy bots make relaxed, beginner-friendly moves without aggressive captures.',
+    Medium: 'Medium bots balance capturing opponents with moving pawns toward safe stars.',
+    Hard: 'Hard bots prioritize captures, blockades, and exact home-column finishes.'
+  };
+  const PIP_LAYOUTS = {
+    1: [0,0,0,0,1,0,0,0,0],
+    2: [1,0,0,0,0,0,0,0,1],
+    3: [1,0,0,0,1,0,0,0,1],
+    4: [1,0,1,0,0,0,1,0,1],
+    5: [1,0,1,0,1,0,1,0,1],
+    6: [1,0,1,1,0,1,1,0,1]
+  };
+  const DIE_ROTATIONS = {
+    1: { x: 0, y: 0 },
+    2: { x: 0, y: -90 },
+    3: { x: -90, y: 0 },
+    4: { x: 90, y: 0 },
+    5: { x: 0, y: 90 },
+    6: { x: 0, y: 180 }
+  };
+  const COLOR_SOFT_BG = {
+    red: 'var(--soft-red)',
+    green: 'var(--soft-green)',
+    yellow: 'var(--soft-yellow)',
+    blue: 'var(--soft-blue)'
+  };
+  const COLOR_HEX = {
+    red: '#D9383A',
+    green: '#1F6E4A',
+    yellow: '#E5A017',
+    blue: '#2463B8'
+  };
+  const BOARD_THEMES = [
+    {
+      id: 'classic',
+      name: 'Classic Parchment',
+      price: 0,
+      desc: 'Crisp tabletop default',
+      frame: '#FDF9F1',
+      swatches: ['#D9383A', '#1F6E4A', '#E5A017', '#2463B8']
+    },
+    {
+      id: 'warm-wood',
+      name: 'Warm Wood',
+      price: 150,
+      desc: 'Honey-oak & espresso ink',
+      frame: '#8C562C',
+      swatches: ['#FBF1DE', '#D97724', '#4A2E1A', '#E4C99E']
+    },
+    {
+      id: 'midnight-felt',
+      name: 'Midnight Felt',
+      price: 300,
+      desc: 'Casino green & brass trim',
+      frame: '#0E2F23',
+      swatches: ['#1A4B38', '#B9913D', '#E5A017', '#123628']
+    },
+    {
+      id: 'artisan-folk',
+      name: 'Artisan Folk Art',
+      price: 500,
+      desc: 'Painted border & carved rings',
+      frame: '#B8422C',
+      swatches: ['#FDF4E3', '#E5A017', '#1F6E4A', '#2463B8']
+    }
+  ];
+  const DICE_SKINS = [
+    {
+      id: 'classic',
+      name: 'Ivory Classic',
+      price: 0,
+      desc: 'Cream face, red 1-pip',
+      bg: '#FDF9F1',
+      pip: '#1C1C17',
+      one: '#D9383A',
+      border: '#1C1C17'
+    },
+    {
+      id: 'amber',
+      name: 'Amber Brass',
+      price: 120,
+      desc: 'Warm amber, dark ink pips',
+      bg: '#E5A017',
+      pip: '#1C1C17',
+      one: '#8A1C14',
+      border: '#3B2400'
+    },
+    {
+      id: 'forest',
+      name: 'Forest Matte',
+      price: 220,
+      desc: 'Deep green, gold 1-pip',
+      bg: '#005535',
+      pip: '#FDF9F1',
+      one: '#F4C542',
+      border: '#003822'
+    },
+    {
+      id: 'obsidian',
+      name: 'Obsidian Gold',
+      price: 350,
+      desc: 'Charcoal cube, gold pips',
+      bg: '#1C1C17',
+      pip: '#F4C542',
+      one: '#FFD966',
+      border: '#C99A2E'
+    }
+  ];
+
+  let settings = S.getSettings();
+  let cosmetics = S.getCosmetics();
+  let profile = S.getProfile();
+  let lobby = S.getLobby();
+  let activeMatch = S.getActiveMatch();
+  let lastResultMatch = null;
+  let lastRewards = null;
+
+  let currentScreen = 'home-menu';
+  let settingsReturnScreen = 'home-menu';
+  let isBusy = false; // prevents double taps during dice roll / hop animations / AI turn
+  let aiTimer = null;
+  let rollTimer = null;
+  let landSoundTimer = null;
+  let autoMoveTimer = null;
+  let handoffTimer = null;
+  let dieCubeEl = null;
+  let dieSpinDir = 1;
+  let matchTimer = null;
+  let toastTimer = null;
+  let confettiRaf = null;
+  let editingSeatColor = null;
+  let boardCells = {}; // "r,c" -> DOM element
+  let yardSlots = {}; // "color,idx" -> DOM element
+  let centerFinishGroup = null;
+  let currentLegalMoves = [];
+
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- Helpers ----------
+  function haptic(type) {
+    if (settings.hapticFeedback) S.vibrate(type || 'tap');
+  }
+
+  function showToast(msg, ms) {
+    const el = $('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    if (toastTimer) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => { el.hidden = true; }, ms || 2100);
+  }
+
+  function applyTheme(isDark) {
+    document.documentElement.classList.toggle('dark', !!isDark);
+    const iconEl = $('home-theme-btn')?.querySelector('[data-icon]');
+    if (iconEl) {
+      iconEl.setAttribute('data-icon', isDark ? 'light_mode' : 'dark_mode');
+      I.hydrateIcons($('home-theme-btn'));
+    }
+    S.setNativeTheme(!!isDark);
+  }
+
+  function clearAiTimer() {
+    if (aiTimer !== null) {
+      window.clearTimeout(aiTimer);
+      aiTimer = null;
+    }
+  }
+
+  function clearAutoMoveTimer() {
+    if (autoMoveTimer !== null) {
+      window.clearTimeout(autoMoveTimer);
+      autoMoveTimer = null;
+    }
+  }
+
+  function getAnimSpeed() {
+    const s = Number(settings.gameSpeed);
+    return s === 1.5 || s === 2 ? s : 1;
+  }
+
+  function applyAnimSpeed() {
+    document.documentElement.style.setProperty('--anim-speed', String(getAnimSpeed()));
+  }
+
+  function applyCosmetics() {
+    const boardScreen = $('screen-active-board');
+    if (boardScreen) {
+      boardScreen.setAttribute('data-board-theme', cosmetics.boardTheme || 'classic');
+    }
+    const dieEl = $('die-face');
+    if (dieEl) {
+      dieEl.setAttribute('data-dice-skin', cosmetics.diceSkin || 'classic');
+    }
+  }
+
+  function clearHandoffTimer() {
+    if (handoffTimer !== null) {
+      window.clearTimeout(handoffTimer);
+      handoffTimer = null;
+    }
+  }
+
+  function hideHandoffBanner() {
+    clearHandoffTimer();
+    const banner = $('handoff-banner');
+    if (banner) banner.hidden = true;
+  }
+
+  function showHandoffBanner(player) {
+    hideHandoffBanner();
+    if (!activeMatch || activeMatch.mode !== 'local' || !player || player.role !== 'Human') return;
+    if (currentScreen !== 'active-board') return;
+    const banner = $('handoff-banner');
+    if (!banner) return;
+    banner.textContent = `Pass to ${player.name}`;
+    banner.className = `handoff-banner bg-soft-${player.color}`;
+    banner.hidden = false;
+    void banner.offsetWidth;
+    const wait = Math.round(900 / Math.min(getAnimSpeed(), 1.5));
+    handoffTimer = window.setTimeout(() => {
+      handoffTimer = null;
+      if (banner) banner.hidden = true;
+    }, wait);
+  }
+
+  function clearRollTimers() {
+    if (rollTimer !== null) {
+      window.clearTimeout(rollTimer);
+      rollTimer = null;
+    }
+    if (landSoundTimer !== null) {
+      window.clearTimeout(landSoundTimer);
+      landSoundTimer = null;
+    }
+    clearAutoMoveTimer();
+  }
+
+  function stopMatchTimer() {
+    if (matchTimer !== null) {
+      window.clearInterval(matchTimer);
+      matchTimer = null;
+    }
+  }
+
+  function startMatchTimer() {
+    stopMatchTimer();
+    matchTimer = window.setInterval(() => {
+      if (currentScreen === 'active-board' && activeMatch && activeMatch.status === 'ACTIVE') {
+        activeMatch.elapsedSec = (activeMatch.elapsedSec || 0) + 1;
+      }
+    }, 1000);
+  }
+
+  function stopConfetti() {
+    if (confettiRaf !== null) {
+      window.cancelAnimationFrame(confettiRaf);
+      confettiRaf = null;
+    }
+    const canvas = $('confetti-canvas');
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      canvas.hidden = true;
+    }
+  }
+
+  function closeAllModals() {
+    ['modal-about', 'modal-seat-name', 'modal-leave', 'modal-reset-stats', 'modal-rules', 'modal-shop'].forEach((id) => {
+      const m = $(id);
+      if (m) m.hidden = true;
+    });
+  }
+
+  function showScreen(name) {
+    clearAiTimer();
+    clearRollTimers();
+    hideHandoffBanner();
+    stopConfetti();
+    closeAllModals();
+    currentScreen = name;
+    S.setKeepScreenOn(name === 'active-board');
+
+    const map = {
+      'home-menu': 'screen-home-menu',
+      'home-lobby': 'screen-home-lobby',
+      'solo-setup': 'screen-solo-setup',
+      'active-board': 'screen-active-board',
+      'match-results': 'screen-match-results',
+      'settings-rules': 'screen-settings-rules',
+      'statistics-history': 'screen-statistics-history'
+    };
+
+    Object.keys(map).forEach((k) => {
+      const el = $(map[k]);
+      if (el) el.hidden = k !== name;
+    });
+
+    if (name === 'active-board') {
+      startMatchTimer();
+    } else {
+      stopMatchTimer();
+      if (activeMatch && activeMatch.status === 'ACTIVE') {
+        S.saveActiveMatch(activeMatch);
+      }
+    }
+
+    if (name === 'home-menu') refreshHomeMenu();
+    if (name === 'home-lobby') refreshLobby();
+    if (name === 'solo-setup') refreshSoloSetup();
+    if (name === 'settings-rules') refreshSettings();
+    if (name === 'statistics-history') refreshStats();
+
+    window.scrollTo(0, 0);
+  }
+
+  function buildResumeLabel(match) {
+    if (!match || !Array.isArray(match.players) || match.players.length === 0) return '';
+    const curr = E.getCurrentPlayer(match);
+    const botCount = match.players.filter((p) => p.role === 'Bot').length;
+    if (match.mode === 'solo' && botCount > 0) {
+      return `Turn ${match.turnNumber} · ${curr.name} (${botCount} Bot${botCount > 1 ? 's' : ''})`;
+    }
+    return `Turn ${match.turnNumber} · ${curr.name} to roll`;
+  }
+
+  // ---------- 1. Home Menu ----------
+  function refreshHomeMenu() {
+    activeMatch = S.getActiveMatch();
+    const contBtn = $('home-continue-btn');
+    if (activeMatch && activeMatch.status === 'ACTIVE') {
+      contBtn.hidden = false;
+      $('home-continue-meta').textContent = buildResumeLabel(activeMatch);
+    } else {
+      contBtn.hidden = true;
+    }
+    applyTheme(settings.darkTheme);
+  }
+
+  // ---------- 2. Home Mode Lobby ----------
+  function applyLobbyPlayerCount(count) {
+    const order = ['red', 'green', 'yellow', 'blue'];
+    const activeColors = count === 2
+      ? ['red', 'yellow']
+      : count === 3
+        ? ['red', 'green', 'yellow']
+        : order.slice();
+
+    order.forEach((color) => {
+      if (!lobby.seats[color]) {
+        lobby.seats[color] = { name: E.COLOR_META[color].short, role: 'Human' };
+      }
+      if (!activeColors.includes(color)) {
+        lobby.seats[color].role = 'Open';
+      } else if (lobby.mode === 'solo') {
+        lobby.seats[color].role = color === 'red' ? 'Human' : 'Bot';
+      } else if (lobby.seats[color].role === 'Open') {
+        lobby.seats[color].role = 'Human';
+      }
+    });
+
+    S.saveLobby(lobby);
+    refreshLobby();
+  }
+
+  function refreshLobby() {
+    activeMatch = S.getActiveMatch();
+    const resBtn = $('lobby-resume-btn');
+    if (activeMatch && activeMatch.status === 'ACTIVE') {
+      resBtn.hidden = false;
+      $('lobby-resume-meta').textContent = buildResumeLabel(activeMatch);
+    } else {
+      resBtn.hidden = true;
+    }
+
+    const isSolo = lobby.mode === 'solo';
+    $('lobby-tab-local').classList.toggle('is-active', !isSolo);
+    $('lobby-tab-local').setAttribute('aria-selected', String(!isSolo));
+    $('lobby-tab-solo').classList.toggle('is-active', isSolo);
+    $('lobby-tab-solo').setAttribute('aria-selected', String(isSolo));
+    $('lobby-mode-subtitle').textContent = isSolo
+      ? 'Play against smart AI opponents. Choose who sits at each seat.'
+      : 'Friends share this phone (2–4 players). Mix in bots anytime.';
+
+    $('lobby-quick-toggle').setAttribute('aria-checked', String(!!lobby.quickTable));
+
+    const grid = $('lobby-seats-grid');
+    grid.innerHTML = '';
+    const order = ['red', 'green', 'yellow', 'blue'];
+    const roleOptions = [
+      { label: 'Human', role: 'Human', activeClass: 'is-active-human' },
+      { label: 'Bot', role: 'Bot', activeClass: 'is-active-bot' },
+      { label: 'Off', role: 'Open', activeClass: 'is-active-off' }
+    ];
+    let humanCount = 0;
+    let botCount = 0;
+
+    order.forEach((color) => {
+      const seat = lobby.seats[color] || { name: E.COLOR_META[color].short, role: 'Human' };
+      const isOpen = seat.role === 'Open';
+      if (seat.role === 'Human') humanCount++;
+      if (seat.role === 'Bot') botCount++;
+
+      const row = document.createElement('div');
+      row.className = `seat-row bg-soft-${color}${isOpen ? ' is-open' : ''}`;
+
+      // Left: Color dot + editable name (when active) + subtitle
+      const info = document.createElement('div');
+      info.className = 'seat-info';
+
+      const dot = document.createElement('span');
+      dot.className = `seat-dot bg-ludo-${color}`;
+
+      const textWrap = document.createElement('div');
+      textWrap.className = 'seat-text';
+
+      if (!isOpen) {
+        const nameBtn = document.createElement('button');
+        nameBtn.type = 'button';
+        nameBtn.className = 'seat-edit-btn';
+        nameBtn.setAttribute('aria-label', `Rename ${E.COLOR_META[color].short} Player`);
+        nameBtn.innerHTML = `<span class="seat-edit-name">${escapeHtml(seat.name)}</span><span class="seat-edit-icon" aria-hidden="true">${I.svgIcon('edit', 11)}</span>`;
+        nameBtn.addEventListener('click', () => {
+          A.unlock(); A.play('tap'); haptic('tap');
+          editingSeatColor = color;
+          $('seat-name-input').value = seat.name;
+          $('seat-modal-title').textContent = `Rename ${E.COLOR_META[color].short} Player`;
+          $('modal-seat-name').hidden = false;
+          window.setTimeout(() => $('seat-name-input').focus(), 60);
+        });
+        textWrap.appendChild(nameBtn);
+      } else {
+        const staticName = document.createElement('div');
+        staticName.className = 'seat-name-static';
+        staticName.textContent = seat.name;
+        textWrap.appendChild(staticName);
+      }
+
+      const sub = document.createElement('div');
+      sub.className = 'seat-sub';
+      sub.textContent = isOpen ? 'Not playing' : E.COLOR_META[color].short;
+      textWrap.appendChild(sub);
+
+      info.appendChild(dot);
+      info.appendChild(textWrap);
+
+      // Right: Direct 3-button role selector (Human / Bot / Off)
+      const seg = document.createElement('div');
+      seg.className = 'seat-role-seg';
+      seg.setAttribute('role', 'group');
+      seg.setAttribute('aria-label', `${E.COLOR_META[color].short} seat role`);
+
+      roleOptions.forEach((opt) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isActive = seat.role === opt.role;
+        btn.className = `seat-role-btn${isActive ? ` ${opt.activeClass}` : ''}`;
+        btn.textContent = opt.label;
+        btn.setAttribute('aria-pressed', String(isActive));
+        btn.addEventListener('click', () => {
+          A.unlock();
+          if (seat.role === opt.role) {
+            A.play('tap');
+            return;
+          }
+          const curActive = order.filter((c) => (lobby.seats[c]?.role || 'Open') !== 'Open').length;
+          if (opt.role === 'Open' && curActive <= 2) {
+            A.play('tap');
+            showToast('Need at least 2 players to start');
+            return;
+          }
+          A.play('tap');
+          haptic('tap');
+          lobby.seats[color].role = opt.role;
+          S.saveLobby(lobby);
+          refreshLobby();
+        });
+        seg.appendChild(btn);
+      });
+
+      row.appendChild(info);
+      row.appendChild(seg);
+      grid.appendChild(row);
+    });
+
+    const activeCount = humanCount + botCount;
+    document.querySelectorAll('#lobby-count-presets .count-preset-btn').forEach((btn) => {
+      const matches = Number(btn.dataset.count) === activeCount;
+      btn.classList.toggle('is-active', matches);
+      btn.setAttribute('aria-pressed', String(matches));
+    });
+
+    const summaryEl = $('lobby-summary');
+    if (summaryEl) {
+      const parts = [];
+      if (humanCount > 0) parts.push(`${humanCount} Human${humanCount === 1 ? '' : 's'}`);
+      if (botCount > 0) parts.push(`${botCount} Bot${botCount === 1 ? '' : 's'}`);
+      summaryEl.textContent = activeCount >= 2
+        ? `${parts.join(' · ')} — ready to play`
+        : 'Select at least 2 players';
+    }
+
+    const startLabel = $('lobby-start-label');
+    if (startLabel) {
+      startLabel.textContent = `Start Match · ${activeCount} Players`;
+    }
+  }
+
+  function startMatchFromLobby() {
+    const order = ['red', 'green', 'yellow', 'blue'];
+    const players = order
+      .filter((c) => lobby.seats[c] && lobby.seats[c].role !== 'Open')
+      .map((c) => ({
+        color: c,
+        name: lobby.seats[c].name || c,
+        role: lobby.seats[c].role,
+        avatar: c === 'red' ? profile.avatar : 'pets',
+        difficulty: profile.difficulty || 'Medium'
+      }));
+
+    if (players.length < 2) {
+      showToast('Select at least 2 players to start');
+      return;
+    }
+
+    const humanCount = players.filter((p) => p.role === 'Human').length;
+    const isSoloMode = lobby.mode === 'solo' || humanCount === 1;
+    const match = E.createMatch({
+      title: isSoloMode ? 'Solo Table' : 'Family Table',
+      mode: isSoloMode ? 'solo' : 'local',
+      modeLabel: isSoloMode ? `Solo vs ${profile.difficulty} AI` : 'Pass & Play',
+      difficulty: profile.difficulty || 'Medium',
+      quickTable: !!lobby.quickTable,
+      players
+    });
+    launchMatch(match);
+  }
+
+  // ---------- 3. Solo AI Setup ----------
+  function refreshSoloSetup() {
+    $('solo-player-name').value = profile.name || 'Maya';
+    const avBtn = $('solo-avatar-btn');
+    avBtn.className = `avatar-btn bg-ludo-${profile.color} pressable`;
+    const iconSpan = $('solo-avatar-icon');
+    iconSpan.setAttribute('data-icon', profile.avatar || 'crown');
+    I.hydrateIcons(avBtn);
+
+    document.querySelectorAll('#solo-color-dots .color-dot').forEach((btn) => {
+      btn.classList.toggle('is-selected', btn.dataset.color === profile.color);
+    });
+    document.querySelectorAll('#solo-count-btns .seg-btn').forEach((btn) => {
+      btn.classList.toggle('is-selected', Number(btn.dataset.count) === Number(profile.tableSize));
+    });
+    document.querySelectorAll('#solo-diff-btns .seg-btn').forEach((btn) => {
+      btn.classList.toggle('is-selected', btn.dataset.diff === profile.difficulty);
+    });
+    $('solo-diff-desc').textContent = DIFF_COPY[profile.difficulty] || DIFF_COPY.Medium;
+  }
+
+  function startSoloMatch() {
+    const cleanName = ($('solo-player-name').value || '').trim().slice(0, 16) || 'Player';
+    profile.name = cleanName;
+    S.saveProfile(profile);
+
+    const size = Math.max(2, Math.min(4, Number(profile.tableSize) || 4));
+    const userColor = E.COLORS.includes(profile.color) ? profile.color : 'red';
+    // Clockwise opponent selection: opposite for 2P feels most classic!
+    const userIdx = E.COLORS.indexOf(userColor);
+    let selectedColors = [userColor];
+    if (size === 2) {
+      selectedColors.push(E.COLORS[(userIdx + 2) % 4]);
+    } else if (size === 3) {
+      selectedColors.push(E.COLORS[(userIdx + 1) % 4], E.COLORS[(userIdx + 2) % 4]);
+    } else {
+      selectedColors = E.COLORS.slice();
+    }
+    // Keep turn order clockwise starting with the user's color
+    selectedColors.sort((a, b) => ((E.COLORS.indexOf(a) - userIdx + 4) % 4) - ((E.COLORS.indexOf(b) - userIdx + 4) % 4));
+
+    let botIdx = 0;
+    const players = selectedColors.map((c) => {
+      if (c === userColor) {
+        return {
+          color: c,
+          name: cleanName,
+          role: 'Human',
+          avatar: profile.avatar || 'crown',
+          difficulty: profile.difficulty
+        };
+      }
+      const bName = BOT_NAMES[botIdx % BOT_NAMES.length];
+      botIdx++;
+      return {
+        color: c,
+        name: bName,
+        role: 'Bot',
+        avatar: 'smart_toy',
+        difficulty: profile.difficulty
+      };
+    });
+
+    const match = E.createMatch({
+      title: 'Solo Match',
+      mode: 'solo',
+      modeLabel: `Solo vs ${profile.difficulty} AI`,
+      difficulty: profile.difficulty,
+      quickTable: false,
+      players
+    });
+    launchMatch(match);
+  }
+
+  // ---------- 4. Active Match Board ----------
+  function buildBoardSkeleton() {
+    const board = $('ludo-board');
+    if (!board) return;
+    board.innerHTML = '';
+    boardCells = {};
+    yardSlots = {};
+
+    // 4 Home Yards matching exact Stitch geometry
+    const yards = [
+      { color: 'red', r: 1, c: 1 },
+      { color: 'green', r: 1, c: 10 },
+      { color: 'blue', r: 10, c: 1 },
+      { color: 'yellow', r: 10, c: 10 }
+    ];
+    yards.forEach(({ color, r, c }) => {
+      const yard = document.createElement('div');
+      yard.style.gridRow = `${r} / span 6`;
+      yard.style.gridColumn = `${c} / span 6`;
+      yard.className = `board-yard bg-ludo-${color}`;
+
+      const inner = document.createElement('div');
+      inner.className = 'board-yard-inner';
+
+      for (let i = 0; i < 4; i++) {
+        const slot = document.createElement('div');
+        slot.className = 'yard-slot';
+        inner.appendChild(slot);
+        yardSlots[`${color},${i}`] = slot;
+      }
+      yard.appendChild(inner);
+      board.appendChild(yard);
+    });
+
+    // Center 3x3 Finish Goal SVG
+    const center = document.createElement('div');
+    center.style.gridRow = '7 / span 3';
+    center.style.gridColumn = '7 / span 3';
+    center.className = 'board-center';
+    center.innerHTML = `
+      <svg viewBox="0 0 100 100" aria-label="Finish goal">
+        <polygon points="0,0 50,50 0,100" fill="#D9383A" stroke="#1C1C17" stroke-width="2"/>
+        <polygon points="0,0 100,0 50,50" fill="#1F6E4A" stroke="#1C1C17" stroke-width="2"/>
+        <polygon points="100,0 100,100 50,50" fill="#E5A017" stroke="#1C1C17" stroke-width="2"/>
+        <polygon points="0,100 100,100 50,50" fill="#2463B8" stroke="#1C1C17" stroke-width="2"/>
+        <circle cx="50" cy="50" r="14" fill="#FDF9F1" stroke="#1C1C17" stroke-width="2"/>
+        <g id="center-finish-dots"></g>
+      </svg>
+    `;
+    board.appendChild(center);
+    centerFinishGroup = center.querySelector('#center-finish-dots');
+
+    const startCoordMap = {
+      '6,1': 'red',
+      '1,8': 'green',
+      '8,13': 'yellow',
+      '13,6': 'blue'
+    };
+    const starCoordSet = new Set(['2,6', '6,12', '12,8', '8,2']);
+
+    for (let r = 0; r < 15; r++) {
+      for (let c = 0; c < 15; c++) {
+        const inTL = r < 6 && c < 6;
+        const inTR = r < 6 && c >= 9;
+        const inBL = r >= 9 && c < 6;
+        const inBR = r >= 9 && c >= 9;
+        const inCenter = r >= 6 && r < 9 && c >= 6 && c < 9;
+        if (inTL || inTR || inBL || inBR || inCenter) continue;
+
+        const cell = document.createElement('div');
+        cell.style.gridRow = String(r + 1);
+        cell.style.gridColumn = String(c + 1);
+        const key = `${r},${c}`;
+        cell.className = 'board-cell';
+
+        // Home stretches
+        if (r === 7 && c >= 1 && c <= 5) cell.style.backgroundColor = COLOR_SOFT_BG.red;
+        if (c === 7 && r >= 1 && r <= 5) cell.style.backgroundColor = COLOR_SOFT_BG.green;
+        if (r === 7 && c >= 9 && c <= 13) cell.style.backgroundColor = COLOR_SOFT_BG.yellow;
+        if (c === 7 && r >= 9 && r <= 13) cell.style.backgroundColor = COLOR_SOFT_BG.blue;
+
+        if (startCoordMap[key]) {
+          const sc = startCoordMap[key];
+          cell.style.backgroundColor = COLOR_HEX[sc];
+          cell.dataset.startColor = sc;
+        }
+        if (starCoordSet.has(key)) {
+          cell.classList.add('board-cell--star');
+          cell.dataset.isStar = '1';
+        }
+
+        board.appendChild(cell);
+        boardCells[key] = cell;
+      }
+    }
+  }
+
+  function ensureDieCube() {
+    const die = $('die-face');
+    if (!die) return null;
+    if (dieCubeEl && die.contains(dieCubeEl)) return dieCubeEl;
+
+    die.innerHTML = '';
+
+    const shadow = document.createElement('span');
+    shadow.className = 'die-shadow';
+    shadow.setAttribute('aria-hidden', 'true');
+
+    const burst = document.createElement('span');
+    burst.className = 'die-burst';
+    burst.setAttribute('aria-hidden', 'true');
+
+    const stage = document.createElement('span');
+    stage.className = 'die-stage';
+    stage.setAttribute('aria-hidden', 'true');
+
+    const scene = document.createElement('span');
+    scene.className = 'die-scene';
+
+    const cube = document.createElement('span');
+    cube.className = 'die-cube';
+
+    for (let face = 1; face <= 6; face++) {
+      const side = document.createElement('span');
+      side.className = `die-side die-side--${face}`;
+      PIP_LAYOUTS[face].forEach((hasPip) => {
+        const pip = document.createElement('span');
+        if (hasPip) {
+          pip.className = face === 1 ? 'die-pip die-pip--red' : 'die-pip';
+        }
+        side.appendChild(pip);
+      });
+      cube.appendChild(side);
+    }
+
+    scene.appendChild(cube);
+    stage.appendChild(scene);
+    die.appendChild(shadow);
+    die.appendChild(burst);
+    die.appendChild(stage);
+    dieCubeEl = cube;
+    return cube;
+  }
+
+  function snapDieToFace(val) {
+    const die = $('die-face');
+    const cube = ensureDieCube();
+    if (!die || !cube) return;
+    const face = val >= 1 && val <= 6 ? val : 6;
+    const rot = DIE_ROTATIONS[face];
+    cube.classList.remove('is-spinning');
+    cube.style.transform = `translateZ(var(--die-neg-half)) rotateX(${rot.x}deg) rotateY(${rot.y}deg)`;
+    void cube.offsetWidth;
+    die.setAttribute('aria-label', val ? `Dice showing ${val}` : 'Tap to roll dice');
+  }
+
+  function triggerDieClass(cls) {
+    const die = $('die-face');
+    if (!die) return;
+    die.classList.remove(cls);
+    void die.offsetWidth;
+    die.classList.add(cls);
+  }
+
+  function renderDieFace(val, rolling) {
+    if (!rolling) {
+      snapDieToFace(val);
+    }
+  }
+
+  function renderTrays() {
+    if (!activeMatch) return;
+    const current = E.getCurrentPlayer(activeMatch);
+    E.COLORS.forEach((color) => {
+      const el = $(`tray-${color}`);
+      if (!el) return;
+      const player = activeMatch.players.find((p) => p.color === color);
+      if (!player) {
+        el.className = 'player-tray is-inactive';
+        el.innerHTML = `
+          <span class="tray-avatar bg-ludo-${color}" style="opacity:0.5;">–</span>
+          <div class="min-w-0">
+            <div class="tray-name text-muted">Open</div>
+            <div class="text-label-sm text-muted">No player</div>
+          </div>
+        `;
+        return;
+      }
+      const isActive = player.color === current.color && activeMatch.status === 'ACTIVE';
+      const homeCount = player.pawns.filter((p) => p === E.FINISH_PROGRESS).length;
+      const initial = (player.name || color)[0].toUpperCase();
+      el.className = `player-tray${isActive ? ` is-active is-active-${color}` : ''}`;
+      el.innerHTML = `
+        <span class="tray-avatar bg-ludo-${color}">${escapeHtml(initial)}</span>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-xs min-w-0">
+            <span class="tray-name">${escapeHtml(player.name)}</span>
+            ${player.role === 'Bot' ? '<span class="text-label-sm text-muted" style="font-size:10px;">Bot</span>' : ''}
+            ${isActive ? `<span class="active-dot bg-ludo-${color}" aria-label="Active turn"></span>` : ''}
+          </div>
+          <div class="text-label-sm text-muted tabular-nums">${homeCount}/4 Home</div>
+        </div>
+      `;
+    });
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderBoardPawns(highlightMoves) {
+    if (!activeMatch) return;
+    if (Object.keys(boardCells).length === 0) buildBoardSkeleton();
+
+    const current = E.getCurrentPlayer(activeMatch);
+    const isHumanTurnWaiting =
+      current.role === 'Human' &&
+      activeMatch.status === 'ACTIVE' &&
+      activeMatch.phase === 'ROLLING' &&
+      !isBusy;
+    const movableSet = new Set();
+    if (highlightMoves && current.role === 'Human' && !isBusy) {
+      highlightMoves.forEach((m) => movableSet.add(m.pawnIdx));
+    }
+
+    // Clear yard slots, cell contents & destination previews (keep star/start background markers)
+    const centerEl = document.querySelector('#ludo-board .board-center');
+    if (centerEl) centerEl.classList.remove('is-dest-finish');
+
+    Object.values(yardSlots).forEach((slot) => { slot.innerHTML = ''; });
+    Object.keys(boardCells).forEach((key) => {
+      const cell = boardCells[key];
+      cell.classList.remove(
+        'is-dest-preview',
+        'is-dest-capture',
+        'is-dest-red',
+        'is-dest-green',
+        'is-dest-yellow',
+        'is-dest-blue'
+      );
+      cell.innerHTML = '';
+      if (cell.dataset.isStar === '1' && settings.safeStarCells) {
+        const star = document.createElement('span');
+        star.className = 'board-star-icon';
+        star.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${I.PATHS.star_outline}</svg>`;
+        cell.appendChild(star);
+      } else if (cell.dataset.startColor) {
+        const sc = cell.dataset.startColor;
+        const star = document.createElement('span');
+        star.className = `board-star-icon ${sc === 'yellow' ? 'board-star-icon--on-yellow' : 'board-star-icon--on-color'}`;
+        star.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${I.PATHS.star_outline}</svg>`;
+        cell.appendChild(star);
+      }
+    });
+
+    // Collect track/home pawns per cell
+    const cellGroups = {};
+    const finishedCounts = { red: 0, green: 0, yellow: 0, blue: 0 };
+
+    activeMatch.players.forEach((player) => {
+      player.pawns.forEach((pos, idx) => {
+        const isCurrentPlayer = player.color === current.color;
+        const isMovable = isCurrentPlayer && movableSet.has(idx);
+        const isTurnBounce = isCurrentPlayer && isHumanTurnWaiting && pos !== E.FINISH_PROGRESS;
+
+        if (pos === -1) {
+          const slot = yardSlots[`${player.color},${idx}`];
+          if (slot) {
+            const pawnBtn = document.createElement(isMovable ? 'button' : 'div');
+            if (isMovable) {
+              pawnBtn.type = 'button';
+              pawnBtn.setAttribute('aria-label', `Move ${player.name} pawn out of yard`);
+              pawnBtn.addEventListener('click', () => onHumanSelectPawn(idx));
+            }
+            const bounceCls = isMovable ? ' is-movable' : (isTurnBounce ? ' is-turn-bounce' : '');
+            pawnBtn.className = `yard-pawn-btn bg-ludo-${player.color}${bounceCls}`;
+            if (isMovable || isTurnBounce) {
+              pawnBtn.style.setProperty('--bounce-delay', `${idx * 90}ms`);
+            }
+            pawnBtn.innerHTML = '<span class="yard-pawn-core"></span>';
+            slot.appendChild(pawnBtn);
+          }
+          return;
+        }
+
+        if (pos === E.FINISH_PROGRESS) {
+          finishedCounts[player.color] += 1;
+          return;
+        }
+
+        const coords = E.getCellCoords(player.color, pos);
+        if (!coords) return;
+        const key = `${coords[0]},${coords[1]}`;
+        if (!cellGroups[key]) cellGroups[key] = [];
+        cellGroups[key].push({ color: player.color, player, pawnIdx: idx, isMovable, isTurnBounce });
+      });
+    });
+
+    // Render pawns on each occupied cell with clean stacking & blockade markers
+    const cellsWithMovablePawn = new Set();
+    Object.keys(cellGroups).forEach((key) => {
+      const cell = boardCells[key];
+      const list = cellGroups[key];
+      if (!cell || !list || list.length === 0) return;
+
+      // Replace star marker with pawns while keeping cell clickable
+      cell.innerHTML = '';
+      const cluster = document.createElement('div');
+      cluster.className = 'pawn-cluster';
+
+      // Count same-color pawns on tile to detect blockades
+      const countsByColor = {};
+      list.forEach((item) => {
+        countsByColor[item.color] = (countsByColor[item.color] || 0) + 1;
+      });
+
+      const movableItems = list.filter((it) => it.isMovable);
+      const total = list.length;
+
+      list.forEach((item, orderIdx) => {
+        const isBlockade = countsByColor[item.color] >= 2 && key !== '6,1' && key !== '1,8' && key !== '8,13' && key !== '13,6';
+        const el = document.createElement(item.isMovable ? 'button' : 'div');
+        if (item.isMovable) {
+          el.type = 'button';
+          el.setAttribute('aria-label', `Move ${item.player.name} pawn ${item.pawnIdx + 1}`);
+          el.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            onHumanSelectPawn(item.pawnIdx);
+          });
+        }
+        let sizeClass = '';
+        if (total === 2) sizeClass = ' track-pawn--pair';
+        else if (total >= 3) sizeClass = ' track-pawn--multi';
+        // Only pulse the topmost movable pawn in a same-color stack so visual stays crisp
+        const firstMovable = movableItems.length > 0 && item === movableItems[0];
+        const showMovable = item.isMovable && (total === 1 || firstMovable || movableItems.length > 1);
+        const showTurnBounce = !showMovable && item.isTurnBounce && !item.isMovable;
+        const bounceCls = showMovable ? ' is-movable' : (showTurnBounce ? ' is-turn-bounce' : '');
+        el.className = `track-pawn bg-ludo-${item.color}${sizeClass}${isBlockade ? ' blockade-ring' : ''}${bounceCls}`;
+        if (showMovable || showTurnBounce) {
+          el.style.setProperty('--bounce-delay', `${item.pawnIdx * 90}ms`);
+        }
+        el.innerHTML = '<span class="track-pawn-core"></span>';
+        cluster.appendChild(el);
+        // Cap visible mini-pawns visually at 4 + badge if somehow more
+        if (orderIdx >= 3 && total > 4) {
+          const badge = document.createElement('span');
+          badge.className = 'pawn-stack-badge';
+          badge.textContent = String(total);
+          cell.appendChild(badge);
+        }
+      });
+
+      // Allow tapping anywhere on a cell that has a movable pawn (bigger touch target!)
+      if (movableItems.length > 0 && total >= 1) {
+        cellsWithMovablePawn.add(key);
+        cell.style.cursor = 'pointer';
+        cell.onclick = () => {
+          if (!isBusy) onHumanSelectPawn(movableItems[0].pawnIdx);
+        };
+      } else {
+        cell.style.cursor = '';
+        cell.onclick = null;
+      }
+
+      cell.appendChild(cluster);
+    });
+
+    // Clear click handler on empty cells
+    Object.keys(boardCells).forEach((key) => {
+      if (!cellGroups[key]) {
+        boardCells[key].style.cursor = '';
+        boardCells[key].onclick = null;
+      }
+    });
+
+    // Destination previews for legal human moves
+    if (highlightMoves && current.role === 'Human' && !isBusy && highlightMoves.length > 0) {
+      const destTargets = {};
+      highlightMoves.forEach((m) => {
+        if (m.isFinish) {
+          if (centerEl) centerEl.classList.add('is-dest-finish');
+          return;
+        }
+        const coords = E.getCellCoords(current.color, m.to);
+        if (!coords) return;
+        const key = `${coords[0]},${coords[1]}`;
+        const cell = boardCells[key];
+        if (!cell) return;
+        if (!destTargets[key]) destTargets[key] = { pawns: [], isCapture: false };
+        destTargets[key].pawns.push(m.pawnIdx);
+        if (E.getCapturablePawns(activeMatch, current.color, m.to, settings).length > 0) {
+          destTargets[key].isCapture = true;
+        }
+      });
+
+      Object.keys(destTargets).forEach((key) => {
+        const cell = boardCells[key];
+        const info = destTargets[key];
+        if (!cell) return;
+        cell.classList.add(`is-dest-${current.color}`);
+        cell.classList.add(info.isCapture ? 'is-dest-capture' : 'is-dest-preview');
+        // Bonus direct-tap convenience only when unambiguous and not already holding a movable pawn
+        if (!cellsWithMovablePawn.has(key) && info.pawns.length === 1) {
+          const targetPawnIdx = info.pawns[0];
+          cell.style.cursor = 'pointer';
+          cell.onclick = () => {
+            if (!isBusy) onHumanSelectPawn(targetPawnIdx);
+          };
+        }
+      });
+    }
+
+    // Render finished pawn counts in center triangles
+    if (centerFinishGroup) {
+      const labelPos = {
+        red: { x: 18, y: 54 },
+        green: { x: 50, y: 24 },
+        yellow: { x: 82, y: 54 },
+        blue: { x: 50, y: 84 }
+      };
+      let svgContent = '';
+      E.COLORS.forEach((c) => {
+        const cnt = finishedCounts[c];
+        if (cnt > 0) {
+          const p = labelPos[c];
+          svgContent += `<text x="${p.x}" y="${p.y}" text-anchor="middle" fill="${c === 'yellow' ? '#1C1C17' : '#FFFFFF'}" font-size="16" font-weight="700" font-family="monospace">${cnt}</text>`;
+        }
+      });
+      centerFinishGroup.innerHTML = svgContent;
+    }
+  }
+
+  function refreshBoardHeaderAndTray() {
+    if (!activeMatch) return;
+    $('board-title').textContent = activeMatch.title;
+    $('board-subtitle').textContent = `Turn ${activeMatch.turnNumber} · ${activeMatch.modeLabel}`;
+    const sIcon = $('board-sound-icon');
+    sIcon.setAttribute('data-icon', settings.soundEffects ? 'volume_up' : 'volume_off');
+    I.hydrateIcons($('board-sound-btn'));
+
+    const curr = E.getCurrentPlayer(activeMatch);
+    $('turn-callout').textContent = `${curr.name}'s Turn`;
+
+    const rollBtn = $('roll-btn');
+    const dieBtn = $('die-face');
+    const canHumanRoll = activeMatch.phase === 'ROLLING' && curr.role === 'Human' && !isBusy && activeMatch.status === 'ACTIVE';
+    rollBtn.disabled = !canHumanRoll;
+    dieBtn.disabled = !canHumanRoll;
+    dieBtn.classList.toggle('is-ready', canHumanRoll);
+
+    if (activeMatch.phase === 'ROLLING') {
+      $('turn-hint').textContent = curr.role === 'Bot'
+        ? 'Bot is rolling…'
+        : (activeMatch.consecutiveSixes > 0 ? `Bonus roll (${activeMatch.consecutiveSixes}×6)` : 'Tap Roll Dice');
+    } else if (activeMatch.phase === 'MOVING') {
+      $('turn-hint').textContent = curr.role === 'Bot'
+        ? `Bot rolled ${activeMatch.dice}`
+        : `Rolled ${activeMatch.dice} · Tap a ${E.COLOR_META[curr.color].short} pawn`;
+    }
+  }
+
+  function renderBoardAll() {
+    renderTrays();
+    refreshBoardHeaderAndTray();
+    renderDieFace(activeMatch ? activeMatch.dice : null, false);
+    if (activeMatch && activeMatch.phase === 'MOVING') {
+      const curr = E.getCurrentPlayer(activeMatch);
+      currentLegalMoves = E.getLegalMoves(activeMatch, curr, activeMatch.dice);
+    } else {
+      currentLegalMoves = [];
+    }
+    renderBoardPawns(currentLegalMoves);
+  }
+
+  function launchMatch(match) {
+    activeMatch = match;
+    isBusy = false;
+    clearRollTimers();
+    hideHandoffBanner();
+    applyCosmetics();
+    const die = $('die-face');
+    if (die) die.classList.remove('is-rolling', 'is-six-burst', 'is-penalty-shake');
+    S.saveActiveMatch(activeMatch);
+    buildBoardSkeleton();
+    showScreen('active-board');
+    renderBoardAll();
+    maybeTriggerBot();
+  }
+
+  function resumeActiveMatch() {
+    activeMatch = S.getActiveMatch();
+    if (!activeMatch || activeMatch.status !== 'ACTIVE') {
+      showToast('No saved match to continue');
+      return;
+    }
+    isBusy = false;
+    clearRollTimers();
+    hideHandoffBanner();
+    applyCosmetics();
+    const die = $('die-face');
+    if (die) die.classList.remove('is-rolling', 'is-six-burst', 'is-penalty-shake');
+    buildBoardSkeleton();
+    showScreen('active-board');
+    renderBoardAll();
+    maybeTriggerBot();
+    maybeAutoMoveSingle(500);
+  }
+
+  function maybeAutoMoveSingle(delayMs) {
+    clearAutoMoveTimer();
+    if (!activeMatch || activeMatch.status !== 'ACTIVE' || activeMatch.phase !== 'MOVING' || currentScreen !== 'active-board') return;
+    const curr = E.getCurrentPlayer(activeMatch);
+    if (curr.role !== 'Human') return;
+
+    const isSingleMove = currentLegalMoves.length === 1;
+    const isAutoOpenSix = !!(
+      settings.autoOpenOnSix &&
+      activeMatch.dice === 6 &&
+      currentLegalMoves.length === 4 &&
+      curr.pawns.every((p) => p === -1)
+    );
+    if (!isSingleMove && !isAutoOpenSix) return;
+
+    const onlyMove = isAutoOpenSix
+      ? (currentLegalMoves.find((m) => m.pawnIdx === 0) || currentLegalMoves[0])
+      : currentLegalMoves[0];
+    const hintEl = $('turn-hint');
+    if (hintEl) {
+      hintEl.textContent = isAutoOpenSix
+        ? 'Rolled 6 · Auto-opening…'
+        : `Rolled ${activeMatch.dice} · Auto-moving…`;
+    }
+
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const speed = getAnimSpeed();
+    const wait = typeof delayMs === 'number'
+      ? delayMs
+      : Math.round((reducedMotion ? 220 : 420) / speed);
+
+    autoMoveTimer = window.setTimeout(() => {
+      autoMoveTimer = null;
+      if (!activeMatch || activeMatch.status !== 'ACTIVE' || activeMatch.phase !== 'MOVING' || currentScreen !== 'active-board' || isBusy) return;
+      const activeCurr = E.getCurrentPlayer(activeMatch);
+      if (activeCurr.color !== curr.color || activeCurr.role !== 'Human') return;
+      if (isSingleMove) {
+        if (currentLegalMoves.length !== 1 || currentLegalMoves[0].pawnIdx !== onlyMove.pawnIdx) return;
+      } else {
+        if (
+          !settings.autoOpenOnSix ||
+          activeMatch.dice !== 6 ||
+          currentLegalMoves.length !== 4 ||
+          !activeCurr.pawns.every((p) => p === -1)
+        ) return;
+      }
+      performMove(onlyMove.pawnIdx);
+    }, wait);
+  }
+
+  function maybeTriggerBot() {
+    clearAiTimer();
+    if (!activeMatch || activeMatch.status !== 'ACTIVE' || currentScreen !== 'active-board') return;
+    const curr = E.getCurrentPlayer(activeMatch);
+    if (curr.role !== 'Bot') return;
+
+    const speed = getAnimSpeed();
+    if (activeMatch.phase === 'ROLLING') {
+      aiTimer = window.setTimeout(() => {
+        if (currentScreen !== 'active-board' || !activeMatch || activeMatch.status !== 'ACTIVE') return;
+        performRoll();
+      }, Math.round(620 / speed));
+    } else if (activeMatch.phase === 'MOVING') {
+      aiTimer = window.setTimeout(() => {
+        if (currentScreen !== 'active-board' || !activeMatch || activeMatch.status !== 'ACTIVE') return;
+        const idx = E.chooseAiMove(activeMatch, curr.difficulty || activeMatch.difficulty, settings);
+        if (idx >= 0) performMove(idx);
+      }, Math.round(600 / speed));
+    }
+  }
+
+  function performRoll() {
+    if (!activeMatch || activeMatch.status !== 'ACTIVE' || activeMatch.phase !== 'ROLLING' || isBusy) return;
+    isBusy = true;
+    clearRollTimers();
+    hideHandoffBanner();
+    const curr = E.getCurrentPlayer(activeMatch);
+    refreshBoardHeaderAndTray();
+    document.querySelectorAll('.is-turn-bounce').forEach((el) => el.classList.remove('is-turn-bounce'));
+
+    A.play('roll');
+    haptic('roll');
+
+    const speed = getAnimSpeed();
+    const targetRoll = Math.floor(Math.random() * 6) + 1;
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const die = $('die-face');
+    const cube = ensureDieCube();
+
+    if (!reducedMotion && die && cube) {
+      snapDieToFace(activeMatch.dice);
+      die.classList.remove('is-ready', 'is-six-burst', 'is-penalty-shake', 'is-rolling');
+      void die.offsetWidth;
+
+      dieSpinDir = -dieSpinDir;
+      const extraX = (Math.random() < 0.5 ? 2 : 3) * 360;
+      const extraY = (Math.random() < 0.5 ? 2 : 3) * 360 * dieSpinDir;
+      const targetRot = DIE_ROTATIONS[targetRoll];
+
+      cube.classList.add('is-spinning');
+      die.classList.add('is-rolling');
+      cube.style.transform = `translateZ(var(--die-neg-half)) rotateX(${targetRot.x + extraX}deg) rotateY(${targetRot.y + extraY}deg)`;
+
+      landSoundTimer = window.setTimeout(() => {
+        landSoundTimer = null;
+        if (currentScreen !== 'active-board' || !activeMatch) return;
+        A.play('step');
+        haptic('step');
+      }, Math.round(420 / speed));
+    } else if (die) {
+      die.classList.remove('is-ready', 'is-six-burst', 'is-penalty-shake', 'is-rolling');
+    }
+
+    rollTimer = window.setTimeout(() => {
+      rollTimer = null;
+      if (!activeMatch || currentScreen !== 'active-board') {
+        isBusy = false;
+        return;
+      }
+
+      if (die) die.classList.remove('is-rolling');
+      snapDieToFace(targetRoll);
+
+      const result = E.rollDice(activeMatch, targetRoll, settings);
+      S.saveActiveMatch(activeMatch);
+
+      if (result.forfeited) {
+        triggerDieClass('is-penalty-shake');
+        A.play('penalty');
+        haptic('penalty');
+        showToast(`Three 6s! ${curr.name} forfeited turn`, 2000);
+        $('turn-hint').textContent = 'Three 6s! Turn forfeited';
+        rollTimer = window.setTimeout(() => {
+          rollTimer = null;
+          if (die) die.classList.remove('is-penalty-shake');
+          isBusy = false;
+          if (!activeMatch || currentScreen !== 'active-board') return;
+          renderBoardAll();
+          const nextCurr = E.getCurrentPlayer(activeMatch);
+          if (activeMatch.mode === 'local' && nextCurr.role === 'Human' && nextCurr.color !== curr.color) {
+            showHandoffBanner(nextCurr);
+          }
+          maybeTriggerBot();
+        }, Math.round(950 / speed));
+        return;
+      }
+
+      if (result.roll === 6 && !reducedMotion) {
+        triggerDieClass('is-six-burst');
+      }
+
+      if (result.noMoves) {
+        showToast(`${curr.name} rolled ${result.roll} · No legal moves`, 1500);
+        $('turn-hint').textContent = `Rolled ${result.roll} · No legal moves`;
+        rollTimer = window.setTimeout(() => {
+          rollTimer = null;
+          isBusy = false;
+          if (!activeMatch || currentScreen !== 'active-board') return;
+          renderBoardAll();
+          const nextCurr = E.getCurrentPlayer(activeMatch);
+          if (activeMatch.mode === 'local' && nextCurr.role === 'Human' && nextCurr.color !== curr.color) {
+            showHandoffBanner(nextCurr);
+          }
+          maybeTriggerBot();
+        }, Math.round(900 / speed));
+        return;
+      }
+
+      currentLegalMoves = result.legalMoves;
+      isBusy = false;
+      refreshBoardHeaderAndTray();
+      renderBoardPawns(currentLegalMoves);
+
+      // If bot turn, pick and move after brief readable pause
+      if (curr.role === 'Bot') {
+        maybeTriggerBot();
+      } else {
+        maybeAutoMoveSingle();
+      }
+    }, reducedMotion ? Math.round(160 / speed) : Math.round(700 / speed));
+  }
+
+  function onHumanSelectPawn(pawnIdx) {
+    if (!activeMatch || activeMatch.status !== 'ACTIVE' || activeMatch.phase !== 'MOVING' || isBusy) return;
+    const curr = E.getCurrentPlayer(activeMatch);
+    if (curr.role !== 'Human') return;
+    const valid = currentLegalMoves.some((m) => m.pawnIdx === pawnIdx);
+    if (!valid) return;
+    clearAutoMoveTimer();
+    A.unlock();
+    performMove(pawnIdx);
+  }
+
+  function animateHopSteps(color, pawnIdx, path, onDone) {
+    const player = activeMatch.players.find((p) => p.color === color);
+    if (!player || !path || path.length === 0) {
+      onDone();
+      return;
+    }
+    const speed = getAnimSpeed();
+    let stepIdx = 0;
+    const origPos = player.pawns[pawnIdx];
+
+    function nextHop() {
+      if (!activeMatch || currentScreen !== 'active-board') {
+        player.pawns[pawnIdx] = origPos;
+        return;
+      }
+      const stepPos = path[stepIdx];
+      player.pawns[pawnIdx] = stepPos;
+      renderBoardPawns([]);
+      // Brief hop feedback on the stepped cell
+      const coords = E.getCellCoords(color, stepPos);
+      if (coords) {
+        const cell = boardCells[`${coords[0]},${coords[1]}`];
+        const pawnEl = cell?.querySelector('.track-pawn');
+        if (pawnEl) pawnEl.classList.add('is-hopping');
+      }
+      if (stepIdx === 0 && origPos === -1) {
+        A.play('exit'); haptic('tap');
+      } else {
+        A.play('step'); haptic('step');
+      }
+      stepIdx++;
+      if (stepIdx < path.length) {
+        window.setTimeout(nextHop, Math.round(115 / speed));
+      } else {
+        player.pawns[pawnIdx] = origPos; // restore so engine applyMove commits cleanly
+        window.setTimeout(onDone, Math.round(90 / speed));
+      }
+    }
+    nextHop();
+  }
+
+  function spawnCaptureVfx(capturedList, captorColor) {
+    if (!capturedList || capturedList.length === 0) return;
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const capCoords = E.TRACK[capturedList[0].trackIdx];
+    const capCell = capCoords ? boardCells[`${capCoords[0]},${capCoords[1]}`] : null;
+    if (capCell) {
+      capCell.classList.remove('is-captured-flash');
+      void capCell.offsetWidth;
+      capCell.classList.add('is-captured-flash');
+    }
+
+    if (reducedMotion) return;
+
+    const boardFrame = document.querySelector('#screen-active-board .board-frame');
+    if (capCell && boardFrame) {
+      const frameRect = boardFrame.getBoundingClientRect();
+      const cellRect = capCell.getBoundingClientRect();
+      const cx = cellRect.left - frameRect.left + cellRect.width / 2;
+      const cy = cellRect.top - frameRect.top + cellRect.height / 2;
+
+      const burst = document.createElement('div');
+      burst.className = 'capture-burst';
+      burst.style.left = `${cx}px`;
+      burst.style.top = `${cy}px`;
+      const colors = [
+        COLOR_HEX[capturedList[0].color] || '#D9383A',
+        COLOR_HEX[captorColor] || '#E5A017',
+        '#E5A017',
+        '#FDF9F1'
+      ];
+      for (let i = 0; i < 8; i++) {
+        const angle = (Math.PI * 2 * i) / 8 + (Math.random() - 0.5) * 0.25;
+        const dist = 24 + Math.random() * 14;
+        const p = document.createElement('span');
+        p.className = 'capture-particle';
+        p.style.setProperty('--dx', `${Math.round(Math.cos(angle) * dist)}px`);
+        p.style.setProperty('--dy', `${Math.round(Math.sin(angle) * dist)}px`);
+        p.style.setProperty('--rot', `${Math.round((Math.random() - 0.5) * 260)}deg`);
+        p.style.setProperty('--p-color', colors[i % colors.length]);
+        burst.appendChild(p);
+      }
+      boardFrame.appendChild(burst);
+      window.setTimeout(() => { burst.remove(); }, 520);
+
+      const callout = document.createElement('div');
+      callout.className = 'capture-callout';
+      callout.textContent = 'Captured!';
+      callout.style.left = `${Math.max(46, Math.min(frameRect.width - 46, cx))}px`;
+      callout.style.top = `${Math.max(20, cy - 6)}px`;
+      boardFrame.appendChild(callout);
+      window.setTimeout(() => { callout.remove(); }, 850);
+    }
+
+    capturedList.forEach((cap) => {
+      const slot = yardSlots[`${cap.color},${cap.pawnIdx}`];
+      if (slot) {
+        slot.classList.remove('is-yard-return');
+        void slot.offsetWidth;
+        slot.classList.add('is-yard-return');
+        window.setTimeout(() => { slot.classList.remove('is-yard-return'); }, 450);
+      }
+    });
+  }
+
+  function performMove(pawnIdx) {
+    if (!activeMatch || activeMatch.status !== 'ACTIVE' || activeMatch.phase !== 'MOVING' || isBusy) return;
+    const curr = E.getCurrentPlayer(activeMatch);
+    const move = currentLegalMoves.find((m) => m.pawnIdx === pawnIdx);
+    if (!move) return;
+
+    clearAutoMoveTimer();
+    hideHandoffBanner();
+    isBusy = true;
+    const prevColor = curr.color;
+    const hopPath = [];
+    if (move.from === -1 && move.to === 0) hopPath.push(0);
+    else for (let p = move.from + 1; p <= move.to; p++) hopPath.push(p);
+
+    animateHopSteps(curr.color, pawnIdx, hopPath, () => {
+      const outcome = E.applyMove(activeMatch, pawnIdx, settings);
+      if (!outcome) {
+        isBusy = false;
+        renderBoardAll();
+        return;
+      }
+
+      if (outcome.captured && outcome.captured.length > 0) {
+        A.play('capture');
+        haptic('capture');
+        showToast(`${outcome.playerName} captured a pawn!`, 1700);
+      } else if (outcome.reachedHome && !outcome.won) {
+        A.play('home');
+        haptic('home');
+        showToast(`${outcome.playerName} brought a pawn home!`, 1600);
+      } else if (outcome.bonusTurn && activeMatch.dice === 6) {
+        showToast(`${outcome.playerName} gets a bonus roll!`, 1200);
+      }
+
+      if (outcome.won) {
+        A.play('win');
+        haptic('win');
+        S.clearActiveMatch();
+        finishMatch(activeMatch);
+        return;
+      }
+
+      S.saveActiveMatch(activeMatch);
+      isBusy = false;
+      renderBoardAll();
+
+      if (outcome.captured && outcome.captured.length > 0) {
+        spawnCaptureVfx(outcome.captured, outcome.playerColor);
+      }
+
+      const nextCurr = E.getCurrentPlayer(activeMatch);
+      if (activeMatch.mode === 'local' && nextCurr.role === 'Human' && nextCurr.color !== prevColor) {
+        showHandoffBanner(nextCurr);
+      }
+
+      maybeTriggerBot();
+    });
+  }
+
+  // ---------- 5. Match Completion, Persistence & Results ----------
+  function finishMatch(match) {
+    stopMatchTimer();
+    const rankings = match.rankings && match.rankings.length > 0 ? match.rankings : E.computeRankings(match);
+    const rewards = E.computeRewards(match, rankings);
+    lastResultMatch = JSON.parse(JSON.stringify(match));
+    lastRewards = rewards;
+
+    // Update persistent stats locally
+    const stats = S.getStats();
+    const winner = rankings[0];
+    const primaryHuman = rankings.find((r) => r.role === 'Human');
+    const primaryWon = primaryHuman && primaryHuman.rank === 1;
+
+    stats.totalMatches += 1;
+    if (primaryWon) stats.totalWins += 1;
+    stats.totalCoins += rewards.coins;
+
+    rankings.forEach((r) => {
+      if (r.role !== 'Human') return;
+      stats.totalCaptures += r.captures;
+      const key = r.name.toLowerCase();
+      if (!stats.profiles[key]) {
+        stats.profiles[key] = {
+          name: r.name,
+          avatar: r.avatar || 'crown',
+          color: r.color,
+          matches: 0,
+          wins: 0,
+          captures: 0,
+          xp: 0
+        };
+      }
+      const p = stats.profiles[key];
+      p.matches += 1;
+      if (r.rank === 1) p.wins += 1;
+      p.captures += r.captures;
+      p.color = r.color;
+      p.avatar = r.avatar || p.avatar || 'crown';
+      p.xp += r.rank === 1 ? rewards.xp : Math.max(20, Math.round(rewards.xp * (r.rank === 2 ? 0.55 : 0.35)));
+    });
+
+    const modeBadge = match.mode === 'solo'
+      ? `Solo vs ${match.difficulty} AI (${match.players.length}P)`
+      : `Pass & Play (${match.players.length}P)`;
+
+    stats.recentMatches.unshift({
+      id: match.id,
+      date: new Date().toISOString(),
+      modeLabel: modeBadge,
+      winnerName: winner.role === 'Bot' ? `Bot ${winner.name}` : winner.name,
+      turns: match.turnNumber,
+      durationSec: match.elapsedSec || 0,
+      humanRank: primaryHuman ? primaryHuman.rank : 1
+    });
+    if (stats.recentMatches.length > 50) stats.recentMatches.length = 50;
+    S.saveStats(stats);
+
+    // Render Results UI
+    const winColor = winner.color;
+    $('results-hero').className = `results-hero bg-soft-${winColor}`;
+    const badge = $('results-badge');
+    badge.className = `pill bg-ludo-${winColor}`;
+    badge.textContent = `1st Place · ${E.COLOR_META[winColor].label}`;
+    $('results-winner-title').textContent = `${winner.name} Wins!`;
+    $('results-summary').textContent = `All four pawns crossed the finish line in ${match.turnNumber} turns.`;
+    $('results-duration').textContent = E.formatDuration(match.elapsedSec);
+    $('results-coins').textContent = `+${rewards.coins}`;
+    $('results-xp').textContent = `+${rewards.xp} XP`;
+
+    const list = $('results-standings-list');
+    list.innerHTML = '';
+    rankings.forEach((r) => {
+      const row = document.createElement('div');
+      row.className = `card--row${r.rank === 1 ? ` card--row-winner bg-soft-${r.color}` : ''}`;
+      row.innerHTML = `
+        <div class="flex items-center gap-sm min-w-0">
+          <span class="rank-num ${r.rank === 1 ? 'rank-num--1' : 'rank-num--other'} tabular-nums">${r.rank}</span>
+          <span class="seat-dot-sm bg-ludo-${r.color}"></span>
+          <div class="min-w-0">
+            <div class="font-title text-title-md">${escapeHtml(r.name)}${r.role === 'Bot' ? ' (Bot)' : ''}</div>
+            <div class="text-label-sm text-muted tabular-nums">${r.captures} capture${r.captures === 1 ? '' : 's'} · ${r.finished}/4 home</div>
+          </div>
+        </div>
+        <span class="font-mono text-mono-sm ${r.rank === 1 ? 'text-primary' : 'text-muted'} tabular-nums">+${r.points} pts</span>
+      `;
+      list.appendChild(row);
+    });
+
+    activeMatch = null;
+    isBusy = false;
+    showScreen('match-results');
+    launchConfetti();
+  }
+
+  function launchConfetti() {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const canvas = $('confetti-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    canvas.hidden = false;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const palette = ['#D9383A', '#1F6E4A', '#E5A017', '#2463B8', '#FDF9F1'];
+    const parts = Array.from({ length: 65 }, (_, i) => ({
+      x: Math.random() * W,
+      y: -20 - Math.random() * 140,
+      w: 6 + Math.random() * 6,
+      h: 8 + Math.random() * 7,
+      vx: (Math.random() - 0.5) * 3.2,
+      vy: 2.2 + Math.random() * 3.0,
+      rot: Math.random() * Math.PI * 2,
+      vr: (Math.random() - 0.5) * 0.2,
+      color: palette[i % palette.length]
+    }));
+
+    const startTime = Date.now();
+    function frame() {
+      if (Date.now() - startTime > 3200 || currentScreen !== 'match-results') {
+        stopConfetti();
+        return;
+      }
+      ctx.clearRect(0, 0, W, H);
+      parts.forEach((p) => {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.rot += p.vr;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.strokeStyle = '#1C1C17';
+        ctx.lineWidth = 1;
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        ctx.strokeRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        ctx.restore();
+      });
+      confettiRaf = window.requestAnimationFrame(frame);
+    }
+    confettiRaf = window.requestAnimationFrame(frame);
+  }
+
+  // ---------- 6. Settings, Rules & Customize Shop ----------
+  function refreshSettings() {
+    document.querySelectorAll('[data-setting]').forEach((btn) => {
+      const key = btn.dataset.setting;
+      btn.setAttribute('aria-checked', String(!!settings[key]));
+    });
+    const speed = getAnimSpeed();
+    const speedLabel = $('settings-speed-label');
+    if (speedLabel) speedLabel.textContent = `${speed}×`;
+    document.querySelectorAll('#settings-speed-btns [data-speed]').forEach((btn) => {
+      btn.classList.toggle('is-selected', Number(btn.dataset.speed) === speed);
+    });
+    const coinsBadge = $('settings-shop-coins');
+    if (coinsBadge) {
+      coinsBadge.textContent = `${S.getStats().totalCoins.toLocaleString()} Coins`;
+    }
+  }
+
+  function renderShop() {
+    const stats = S.getStats();
+    const balanceEl = $('shop-coins-balance');
+    if (balanceEl) balanceEl.textContent = stats.totalCoins.toLocaleString();
+
+    const boardsGrid = $('shop-boards-grid');
+    if (boardsGrid) {
+      boardsGrid.innerHTML = '';
+      BOARD_THEMES.forEach((item) => {
+        const unlocked = cosmetics.unlockedBoards.includes(item.id);
+        const equipped = cosmetics.boardTheme === item.id;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `shop-item${equipped ? ' is-equipped' : unlocked ? '' : ' is-locked'}`;
+        btn.setAttribute('aria-label', `${item.name}: ${equipped ? 'Equipped' : unlocked ? 'Equip' : `${item.price} coins`}`);
+        const swatchesHtml = item.swatches.map((hex) => `<span style="background-color:${hex};"></span>`).join('');
+        btn.innerHTML = `
+          <span class="shop-preview-board" style="background-color:${item.frame};" aria-hidden="true">${swatchesHtml}</span>
+          <span class="shop-item-title">${escapeHtml(item.name)}</span>
+          <span class="shop-item-desc">${escapeHtml(item.desc)}</span>
+          <span class="shop-item-action">${equipped ? 'Equipped' : unlocked ? 'Equip' : `${item.price} Coins`}</span>
+        `;
+        btn.addEventListener('click', () => handleShopPurchase('board', item));
+        boardsGrid.appendChild(btn);
+      });
+    }
+
+    const diceGrid = $('shop-dice-grid');
+    if (diceGrid) {
+      diceGrid.innerHTML = '';
+      const fivePips = PIP_LAYOUTS[5];
+      DICE_SKINS.forEach((item) => {
+        const unlocked = cosmetics.unlockedDice.includes(item.id);
+        const equipped = cosmetics.diceSkin === item.id;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `shop-item${equipped ? ' is-equipped' : unlocked ? '' : ' is-locked'}`;
+        btn.setAttribute('aria-label', `${item.name}: ${equipped ? 'Equipped' : unlocked ? 'Equip' : `${item.price} coins`}`);
+        const pipsHtml = fivePips.map((has, idx) =>
+          has
+            ? `<span style="background-color:${idx === 4 ? item.one : item.pip};"></span>`
+            : '<span></span>'
+        ).join('');
+        btn.innerHTML = `
+          <span class="shop-preview-die-wrap" aria-hidden="true">
+            <span class="shop-preview-die" style="background-color:${item.bg};border-color:${item.border};">${pipsHtml}</span>
+          </span>
+          <span class="shop-item-title">${escapeHtml(item.name)}</span>
+          <span class="shop-item-desc">${escapeHtml(item.desc)}</span>
+          <span class="shop-item-action">${equipped ? 'Equipped' : unlocked ? 'Equip' : `${item.price} Coins`}</span>
+        `;
+        btn.addEventListener('click', () => handleShopPurchase('dice', item));
+        diceGrid.appendChild(btn);
+      });
+    }
+  }
+
+  function openShopModal() {
+    renderShop();
+    const modal = $('modal-shop');
+    if (modal) modal.hidden = false;
+  }
+
+  function handleShopPurchase(kind, item) {
+    const isBoard = kind === 'board';
+    const unlockedList = isBoard ? cosmetics.unlockedBoards : cosmetics.unlockedDice;
+    const currentId = isBoard ? cosmetics.boardTheme : cosmetics.diceSkin;
+
+    if (currentId === item.id) {
+      A.play('tap');
+      return;
+    }
+
+    if (unlockedList.includes(item.id)) {
+      if (isBoard) cosmetics.boardTheme = item.id;
+      else cosmetics.diceSkin = item.id;
+      S.saveCosmetics(cosmetics);
+      applyCosmetics();
+      A.play('tap');
+      haptic('tap');
+      renderShop();
+      showToast(`Equipped ${item.name}`);
+      return;
+    }
+
+    const stats = S.getStats();
+    if (stats.totalCoins < item.price) {
+      const shortage = item.price - stats.totalCoins;
+      A.play('tap');
+      showToast(`Need ${shortage.toLocaleString()} more Coins`);
+      return;
+    }
+
+    stats.totalCoins -= item.price;
+    S.saveStats(stats);
+    unlockedList.push(item.id);
+    if (isBoard) cosmetics.boardTheme = item.id;
+    else cosmetics.diceSkin = item.id;
+    S.saveCosmetics(cosmetics);
+    applyCosmetics();
+    A.play('home');
+    haptic('home');
+    renderShop();
+    refreshSettings();
+    showToast(`Unlocked ${item.name}!`);
+  }
+
+  // ---------- 7. Statistics & History ----------
+  function refreshStats() {
+    const stats = S.getStats();
+    const rate = stats.totalMatches > 0 ? Math.round((stats.totalWins / stats.totalMatches) * 100) : 0;
+    $('stat-wins').textContent = String(stats.totalWins);
+    $('stat-winrate').textContent = `${rate}%`;
+    $('stat-captures').textContent = String(stats.totalCaptures);
+    $('stat-coins-label').textContent = stats.totalCoins > 0 ? `${stats.totalCoins.toLocaleString()} Coins` : 'Offline Storage';
+
+    const pList = $('stats-profiles-list');
+    pList.innerHTML = '';
+    const profiles = Object.values(stats.profiles).sort((a, b) => b.xp - a.xp);
+    if (profiles.length === 0) {
+      pList.innerHTML = '<div class="empty-state">No profiles yet. Finish a match to save your wins, captures, and XP locally.</div>';
+    } else {
+      profiles.forEach((p, idx) => {
+        const row = document.createElement('div');
+        row.className = 'card--row';
+        row.innerHTML = `
+          <div class="flex items-center gap-sm min-w-0">
+            <span class="avatar-sm bg-ludo-${p.color || 'red'}">${I.svgIcon(p.avatar || 'crown', 17)}</span>
+            <div class="min-w-0">
+              <div class="font-title text-title-md">${escapeHtml(p.name)}</div>
+              <div class="text-label-sm text-muted tabular-nums">${p.matches} match${p.matches === 1 ? '' : 'es'} · ${p.wins} win${p.wins === 1 ? '' : 's'}</div>
+            </div>
+          </div>
+          <span class="font-mono text-mono-sm ${idx === 0 ? 'text-primary' : 'text-muted'} tabular-nums">${p.xp.toLocaleString()} XP</span>
+        `;
+        pList.appendChild(row);
+      });
+    }
+
+    const hList = $('stats-history-list');
+    hList.innerHTML = '';
+    if (stats.recentMatches.length === 0) {
+      hList.innerHTML = '<div class="empty-state">Your completed matches will appear here automatically.</div>';
+    } else {
+      stats.recentMatches.slice(0, 15).forEach((m) => {
+        const suffix = m.humanRank === 1 ? 'st' : m.humanRank === 2 ? 'nd' : m.humanRank === 3 ? 'rd' : 'th';
+        const row = document.createElement('div');
+        row.className = 'card--row';
+        row.innerHTML = `
+          <div class="min-w-0">
+            <div class="text-label-lg">${escapeHtml(m.modeLabel)}</div>
+            <div class="text-label-sm text-muted tabular-nums">${escapeHtml(m.winnerName)} won · ${m.turns} turns</div>
+          </div>
+          <span class="pill ${m.humanRank === 1 ? 'pill--rank-1' : 'pill--rank-other'} tabular-nums">${m.humanRank}${suffix}</span>
+        `;
+        hList.appendChild(row);
+      });
+    }
+  }
+
+  // ---------- Event Wiring ----------
+  function bindEvents() {
+    // Unlock audio on first pointer interaction
+    document.addEventListener('pointerdown', () => A.unlock(), { once: true });
+
+    // Home Menu
+    $('home-theme-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      settings.darkTheme = !settings.darkTheme;
+      S.saveSettings(settings);
+      applyTheme(settings.darkTheme);
+    });
+    $('home-continue-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); resumeActiveMatch(); });
+    $('home-solo-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen('solo-setup'); });
+    $('home-multi-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      lobby.mode = 'local';
+      S.saveLobby(lobby);
+      showScreen('home-lobby');
+    });
+    $('home-stats-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen('statistics-history'); });
+    $('home-settings-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      settingsReturnScreen = 'home-menu';
+      showScreen('settings-rules');
+    });
+    $('home-about-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      $('modal-about').hidden = false;
+    });
+    $('about-close-btn').addEventListener('click', () => { A.play('tap'); $('modal-about').hidden = true; });
+    $('modal-about').addEventListener('click', (e) => { if (e.target === $('modal-about')) $('modal-about').hidden = true; });
+
+    // Lobby
+    $('lobby-back-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen('home-menu'); });
+    $('lobby-rules-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      $('modal-rules').hidden = false;
+    });
+    $('lobby-resume-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); resumeActiveMatch(); });
+    $('lobby-tab-local').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      lobby.mode = 'local';
+      lobby.seats.red.role = 'Human';
+      lobby.seats.green.role = 'Human';
+      lobby.seats.yellow.role = 'Human';
+      lobby.seats.blue.role = 'Bot';
+      S.saveLobby(lobby);
+      refreshLobby();
+    });
+    $('lobby-tab-solo').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      lobby.mode = 'solo';
+      lobby.seats.red.role = 'Human';
+      lobby.seats.green.role = 'Bot';
+      lobby.seats.yellow.role = 'Bot';
+      lobby.seats.blue.role = 'Bot';
+      S.saveLobby(lobby);
+      refreshLobby();
+    });
+    $('lobby-quick-toggle').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      lobby.quickTable = !lobby.quickTable;
+      S.saveLobby(lobby);
+      $('lobby-quick-toggle').setAttribute('aria-checked', String(lobby.quickTable));
+    });
+    document.querySelectorAll('#lobby-count-presets .count-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        A.play('tap');
+        haptic('tap');
+        applyLobbyPlayerCount(Number(btn.dataset.count));
+      });
+    });
+    $('lobby-start-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); startMatchFromLobby(); });
+
+    // Seat name modal
+    $('seat-modal-close').addEventListener('click', () => { $('modal-seat-name').hidden = true; });
+    $('modal-seat-name').addEventListener('click', (e) => { if (e.target === $('modal-seat-name')) $('modal-seat-name').hidden = true; });
+    $('seat-name-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('seat-name-save').click();
+    });
+    $('seat-name-save').addEventListener('click', () => {
+      const val = ($('seat-name-input').value || '').trim().slice(0, 16);
+      if (editingSeatColor && val) {
+        lobby.seats[editingSeatColor].name = val;
+        S.saveLobby(lobby);
+        refreshLobby();
+      }
+      $('modal-seat-name').hidden = true;
+    });
+
+    // Solo Setup
+    $('solo-back-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen('home-menu'); });
+    $('solo-avatar-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      const idx = AVATARS.indexOf(profile.avatar);
+      profile.avatar = AVATARS[(idx + 1) % AVATARS.length];
+      S.saveProfile(profile);
+      refreshSoloSetup();
+    });
+    $('solo-player-name').addEventListener('input', () => {
+      profile.name = $('solo-player-name').value.slice(0, 16);
+      S.saveProfile(profile);
+    });
+    document.querySelectorAll('#solo-color-dots .color-dot').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        profile.color = btn.dataset.color;
+        S.saveProfile(profile);
+        refreshSoloSetup();
+      });
+    });
+    document.querySelectorAll('#solo-count-btns .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        profile.tableSize = Number(btn.dataset.count);
+        S.saveProfile(profile);
+        refreshSoloSetup();
+      });
+    });
+    document.querySelectorAll('#solo-diff-btns .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        profile.difficulty = btn.dataset.diff;
+        S.saveProfile(profile);
+        refreshSoloSetup();
+      });
+    });
+    $('solo-start-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); startSoloMatch(); });
+
+    // Active Board
+    $('board-back-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      $('modal-leave').hidden = false;
+    });
+    $('leave-confirm-btn').addEventListener('click', () => {
+      A.play('tap');
+      if (activeMatch) S.saveActiveMatch(activeMatch);
+      showScreen('home-lobby');
+    });
+    $('leave-home-btn').addEventListener('click', () => {
+      A.play('tap');
+      if (activeMatch) S.saveActiveMatch(activeMatch);
+      showScreen('home-menu');
+    });
+    $('leave-cancel-btn').addEventListener('click', () => { A.play('tap'); $('modal-leave').hidden = true; });
+    $('modal-leave').addEventListener('click', (e) => { if (e.target === $('modal-leave')) $('modal-leave').hidden = true; });
+
+    $('board-sound-btn').addEventListener('click', () => {
+      settings.soundEffects = !settings.soundEffects;
+      S.saveSettings(settings);
+      refreshBoardHeaderAndTray();
+      showToast(settings.soundEffects ? 'Sound effects on' : 'Sound effects muted', 1200);
+    });
+
+    $('roll-btn').addEventListener('click', () => {
+      A.unlock();
+      if (!activeMatch || isBusy) return;
+      const curr = E.getCurrentPlayer(activeMatch);
+      if (curr.role === 'Human' && activeMatch.phase === 'ROLLING') performRoll();
+    });
+    $('die-face').addEventListener('click', () => {
+      A.unlock();
+      if (!activeMatch || isBusy) return;
+      const curr = E.getCurrentPlayer(activeMatch);
+      if (curr.role === 'Human' && activeMatch.phase === 'ROLLING') performRoll();
+    });
+
+    // Results
+    $('results-replay-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      if (lastResultMatch) {
+        const match = E.createMatch({
+          title: lastResultMatch.title,
+          mode: lastResultMatch.mode,
+          modeLabel: lastResultMatch.modeLabel,
+          difficulty: lastResultMatch.difficulty,
+          quickTable: lastResultMatch.quickTable,
+          players: lastResultMatch.players.map((p) => ({
+            color: p.color,
+            name: p.name,
+            role: p.role,
+            avatar: p.avatar,
+            difficulty: p.difficulty
+          }))
+        });
+        launchMatch(match);
+      } else {
+        showScreen('home-lobby');
+      }
+    });
+    $('results-lobby-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen('home-lobby'); });
+
+    // Settings
+    $('settings-back-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen(settingsReturnScreen); });
+    document.querySelectorAll('[data-setting]').forEach((sw) => {
+      sw.addEventListener('click', () => {
+        const key = sw.dataset.setting;
+        settings[key] = !settings[key];
+        S.saveSettings(settings);
+        sw.setAttribute('aria-checked', String(settings[key]));
+        haptic('tap');
+        if (key === 'soundEffects' && settings.soundEffects) A.play('tap');
+        if (key === 'backgroundMusic') A.syncMusic();
+        if (key === 'darkTheme') applyTheme(settings.darkTheme);
+        if (key === 'safeStarCells' && activeMatch && activeMatch.status === 'ACTIVE') {
+          renderBoardAll();
+        }
+      });
+    });
+
+    // Animation speed selector
+    document.querySelectorAll('#settings-speed-btns [data-speed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextSpeed = Number(btn.dataset.speed);
+        settings.gameSpeed = nextSpeed === 1.5 || nextSpeed === 2 ? nextSpeed : 1;
+        S.saveSettings(settings);
+        applyAnimSpeed();
+        refreshSettings();
+        A.play('tap');
+        haptic('tap');
+      });
+    });
+
+    // Themes & Dice Shop modal
+    $('settings-shop-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      openShopModal();
+    });
+    $('shop-close-btn').addEventListener('click', () => { A.play('tap'); $('modal-shop').hidden = true; });
+    $('modal-shop').addEventListener('click', (e) => { if (e.target === $('modal-shop')) $('modal-shop').hidden = true; });
+
+    // Quick Rules modal
+    $('rules-close-btn').addEventListener('click', () => { A.play('tap'); $('modal-rules').hidden = true; });
+    $('modal-rules').addEventListener('click', (e) => { if (e.target === $('modal-rules')) $('modal-rules').hidden = true; });
+    $('rules-customize-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      $('modal-rules').hidden = true;
+      settingsReturnScreen = 'home-lobby';
+      showScreen('settings-rules');
+    });
+
+    // External developer links
+    document.querySelectorAll('[data-external-link]').forEach((link) => {
+      link.addEventListener('click', (e) => {
+        A.play('tap');
+        haptic('tap');
+        const href = link.getAttribute('href') || '';
+        if (window.AndroidBridge && typeof window.AndroidBridge.openExternalUrl === 'function') {
+          e.preventDefault();
+          S.openExternalUrl(href);
+        }
+      });
+    });
+
+    // Statistics
+    $('stats-back-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen('home-menu'); });
+    $('stats-clear-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      $('modal-reset-stats').hidden = false;
+    });
+    $('reset-stats-confirm').addEventListener('click', () => {
+      S.resetStats();
+      $('modal-reset-stats').hidden = true;
+      refreshStats();
+      refreshSettings();
+      showToast('Statistics reset');
+    });
+    $('reset-stats-cancel').addEventListener('click', () => { $('modal-reset-stats').hidden = true; });
+    $('modal-reset-stats').addEventListener('click', (e) => { if (e.target === $('modal-reset-stats')) $('modal-reset-stats').hidden = true; });
+  }
+
+  // ---------- Android Hardware Back & Lifecycle ----------
+  window.LudoApp = {
+    handleBack() {
+      const openModal = ['modal-about', 'modal-seat-name', 'modal-leave', 'modal-reset-stats', 'modal-rules', 'modal-shop']
+        .find((id) => $(id) && !$(id).hidden);
+      if (openModal) {
+        $(openModal).hidden = true;
+        return 'handled';
+      }
+      if (currentScreen === 'active-board') {
+        $('modal-leave').hidden = false;
+        return 'handled';
+      }
+      if (currentScreen === 'settings-rules') {
+        showScreen(settingsReturnScreen);
+        return 'handled';
+      }
+      if (currentScreen !== 'home-menu') {
+        showScreen('home-menu');
+        return 'handled';
+      }
+      return 'exit';
+    },
+    onPause() {
+      A.stopMusic();
+      clearAiTimer();
+      clearRollTimers();
+      hideHandoffBanner();
+      isBusy = false;
+      S.setKeepScreenOn(false);
+      const die = $('die-face');
+      if (die) die.classList.remove('is-rolling', 'is-six-burst', 'is-penalty-shake');
+      stopMatchTimer();
+      if (activeMatch && activeMatch.status === 'ACTIVE') {
+        S.saveActiveMatch(activeMatch);
+      }
+    },
+    onResume() {
+      settings = S.getSettings();
+      cosmetics = S.getCosmetics();
+      applyTheme(settings.darkTheme);
+      applyAnimSpeed();
+      applyCosmetics();
+      if (settings.backgroundMusic) A.syncMusic();
+      if (currentScreen === 'active-board') {
+        S.setKeepScreenOn(true);
+        startMatchTimer();
+        if (activeMatch && activeMatch.status === 'ACTIVE') {
+          renderDieFace(activeMatch.dice, false);
+          refreshBoardHeaderAndTray();
+          maybeTriggerBot();
+        }
+      }
+    }
+  };
+
+  // ---------- Boot ----------
+  function init() {
+    I.hydrateIcons(document);
+    applyTheme(settings.darkTheme);
+    applyAnimSpeed();
+    applyCosmetics();
+    bindEvents();
+    refreshHomeMenu();
+    showScreen('home-menu');
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

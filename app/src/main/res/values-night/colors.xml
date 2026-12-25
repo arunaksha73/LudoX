@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ludo_surface">#14130F</color>
+    <color name="ludo_primary">#8AD7AB</color>
+    <color name="ludo_ink">#E6E2DA</color>
+</resources>
