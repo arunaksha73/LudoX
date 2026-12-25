@@ -183,12 +183,15 @@
           <span data-icon="arrow_back" class="icon" style="width:20px;height:20px;"></span>
         </button>
         <h1 class="font-headline text-headline-md" style="margin:0;">Online Match</h1>
-        <span id="online-conn-pill" class="pill pill--role">Ready</span>
+        <span id="online-conn-pill" class="pill pill--role">Offline</span>
       </header>
 
       <div id="online-config-banner" class="online-notice" hidden role="status">
         <span data-icon="info" class="icon shrink-0" style="width:18px;height:18px;"></span>
-        <span id="online-config-text" class="text-label-sm"></span>
+        <div class="online-notice-body">
+          <span id="online-config-text" class="text-label-sm"></span>
+          <button id="online-retry-btn" type="button" class="online-retry-btn pressable" hidden>Retry</button>
+        </div>
       </div>
 
       <button id="online-rejoin-btn" type="button" class="resume-banner pressable" hidden>
@@ -197,46 +200,106 @@
             <span data-icon="wifi" class="icon" style="width:18px;height:18px;"></span>
           </span>
           <div class="min-w-0">
-            <div class="font-title text-title-md">Rejoin Last Room</div>
-            <div id="online-rejoin-meta" class="font-mono text-mono-sm text-muted">CODE</div>
+            <div class="font-title text-title-md">Rejoin Active Room</div>
+            <div id="online-rejoin-meta" class="font-mono text-mono-sm text-muted">000000</div>
           </div>
         </div>
         <span data-icon="chevron_right" class="icon shrink-0" style="width:20px;height:20px;"></span>
       </button>
 
-      <main class="flex flex-col gap-lg">
+      <main class="flex flex-col gap-md">
         <section class="card">
-          <label for="online-player-name" class="font-title text-title-md">Your Display Name</label>
-          <input id="online-player-name" type="text" maxlength="16" class="text-input" placeholder="Enter your name" />
+          <div class="flex items-center gap-md">
+            <button id="online-avatar-btn" type="button" aria-label="Cycle online avatar icon" class="avatar-btn bg-ludo-red pressable">
+              <span id="online-avatar-icon" data-icon="crown" class="icon" style="width:26px;height:26px;"></span>
+            </button>
+            <div class="flex-1 min-w-0">
+              <label for="online-player-name" class="text-label-sm text-muted" style="display:block;margin-bottom:4px;">Your Player Name</label>
+              <input id="online-player-name" type="text" maxlength="16" class="text-input" placeholder="Enter your name" />
+            </div>
+          </div>
         </section>
 
         <section class="card">
-          <div class="flex flex-col gap-xs">
-            <h2 class="font-title text-title-md" style="margin:0;">Create Private Room</h2>
-            <p class="text-label-sm text-muted" style="margin:0;">Generate a 6-character code and invite up to 3 friends.</p>
+          <div class="flex items-center justify-between gap-sm">
+            <div>
+              <h2 class="font-title text-title-md" style="margin:0;">Quick Match</h2>
+              <p class="text-label-sm text-muted" style="margin:0;">Match with real connected players</p>
+            </div>
+            <div id="online-mm-count-btns" class="count-presets" role="group" aria-label="Matchmaking player count">
+              <button type="button" class="count-preset-btn is-active" data-mm-count="2" aria-pressed="true">2P</button>
+              <button type="button" class="count-preset-btn" data-mm-count="3" aria-pressed="false">3P</button>
+              <button type="button" class="count-preset-btn" data-mm-count="4" aria-pressed="false">4P</button>
+            </div>
           </div>
-          <button id="online-create-btn" type="button" class="btn-primary pressable">
+          <button id="online-mm-btn" type="button" class="btn-primary pressable">
+            <span data-icon="sports_esports" class="icon" style="width:18px;height:18px;"></span>
+            <span id="online-mm-label">Find Match</span>
+          </button>
+        </section>
+
+        <section class="card">
+          <div class="flex items-center justify-between gap-sm">
+            <div>
+              <h2 class="font-title text-title-md" style="margin:0;">Create Private Room</h2>
+              <p class="text-label-sm text-muted" style="margin:0;">6-digit code &amp; WhatsApp invite link</p>
+            </div>
+            <div id="online-create-count-btns" class="count-presets" role="group" aria-label="Room player limit">
+              <button type="button" class="count-preset-btn" data-create-count="2" aria-pressed="false">2P</button>
+              <button type="button" class="count-preset-btn" data-create-count="3" aria-pressed="false">3P</button>
+              <button type="button" class="count-preset-btn is-active" data-create-count="4" aria-pressed="true">4P</button>
+            </div>
+          </div>
+          <button id="online-create-btn" type="button" class="btn-secondary pressable">
             <span data-icon="public" class="icon" style="width:18px;height:18px;"></span>
-            <span>Create Room</span>
+            <span id="online-create-label">Create Room</span>
           </button>
         </section>
 
         <section class="card">
           <div class="flex flex-col gap-xs">
-            <h2 class="font-title text-title-md" style="margin:0;">Join With Code</h2>
-            <p class="text-label-sm text-muted" style="margin:0;">Enter your friend's 6-character room code to join the lobby.</p>
+            <h2 class="font-title text-title-md" style="margin:0;">Join Private Room</h2>
+            <p class="text-label-sm text-muted" style="margin:0;">Enter a 6-digit code or tap a WhatsApp invite link.</p>
           </div>
           <div class="online-join-row">
-            <input id="online-join-code" type="text" maxlength="6" class="text-input text-input--code" placeholder="LUDO42" aria-label="Room code" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+            <input id="online-join-code" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" class="text-input text-input--code" placeholder="123456" aria-label="6-digit room code" autocomplete="off" spellcheck="false" />
             <button id="online-join-btn" type="button" class="btn-secondary pressable online-join-btn">Join</button>
           </div>
+          <p id="online-join-error" class="online-inline-error text-label-sm" hidden role="alert"></p>
         </section>
       </main>
     </section>
 
-    <!-- ==================== 2C. ONLINE WAITING LOBBY ==================== -->
+    <!-- ==================== 2C. ONLINE MATCHMAKING ==================== -->
+    <section id="screen-online-matchmaking" class="screen screen--between" hidden aria-label="Finding Online Match">
+      <header class="top-header">
+        <span class="w-spacer" aria-hidden="true"></span>
+        <h1 class="font-headline text-headline-md" style="margin:0;">Quick Match</h1>
+        <span class="w-spacer" aria-hidden="true"></span>
+      </header>
+
+      <main class="flex flex-col items-center text-center gap-lg">
+        <div class="mm-spinner-ring" aria-hidden="true">
+          <span data-icon="public" class="icon text-primary" style="width:36px;height:36px;"></span>
+        </div>
+        <div class="flex flex-col gap-xs">
+          <h2 id="online-mm-title" class="font-headline text-title-lg" style="margin:0;">Searching for players…</h2>
+          <p id="online-mm-subtitle" class="text-body-md text-muted" style="margin:0;">Looking for real connected players. No bots.</p>
+        </div>
+        <span id="online-mm-count" class="pill pill--offline tabular-nums">1 / 2 Waiting</span>
+      </main>
+
+      <footer>
+        <button id="online-mm-cancel-btn" type="button" class="btn-secondary pressable">
+          <span data-icon="close" class="icon" style="width:18px;height:18px;"></span>
+          <span>Cancel Matchmaking</span>
+        </button>
+      </footer>
+    </section>
+
+    <!-- ==================== 2D. ONLINE WAITING LOBBY ==================== -->
     <section id="screen-online-lobby" class="screen screen--between" hidden aria-label="Online Waiting Lobby">
-      <div class="flex flex-col gap-lg">
+      <div class="flex flex-col gap-md">
         <header class="top-header">
           <button id="online-lobby-back-btn" type="button" class="btn-icon pressable" aria-label="Leave room">
             <span data-icon="arrow_back" class="icon" style="width:20px;height:20px;"></span>
@@ -246,17 +309,28 @@
         </header>
 
         <section class="card online-code-card">
-          <div class="text-label-sm text-muted">Share this room code</div>
+          <div class="text-label-sm text-muted">Room Code</div>
           <div id="online-room-code" class="online-code-value tabular-nums">------</div>
-          <button id="online-copy-code-btn" type="button" class="btn-secondary pressable">
-            <span data-icon="content_copy" class="icon" style="width:16px;height:16px;"></span>
-            <span>Copy Code</span>
+          <div id="online-invite-url" class="online-invite-url">https://play.ludox.app/join/------</div>
+          <div class="grid-2 w-full" style="gap:var(--gutter-sm);">
+            <button id="online-copy-code-btn" type="button" class="btn-secondary pressable">
+              <span data-icon="content_copy" class="icon" style="width:16px;height:16px;"></span>
+              <span>Copy Code</span>
+            </button>
+            <button id="online-copy-link-btn" type="button" class="btn-secondary pressable">
+              <span data-icon="public" class="icon" style="width:16px;height:16px;"></span>
+              <span>Copy Link</span>
+            </button>
+          </div>
+          <button id="online-whatsapp-btn" type="button" class="btn-whatsapp pressable">
+            <span data-icon="share" class="icon" style="width:18px;height:18px;"></span>
+            <span>Invite via WhatsApp</span>
           </button>
         </section>
 
         <section class="card">
           <div class="flex items-center justify-between gap-sm">
-            <h2 class="font-title text-title-md" style="margin:0;">Connected Players</h2>
+            <h2 class="font-title text-title-md" style="margin:0;">Players</h2>
             <span id="online-players-count" class="font-mono text-mono-sm text-muted tabular-nums">1 / 4</span>
           </div>
           <div id="online-players-list" class="seat-list"></div>
@@ -265,9 +339,13 @@
 
       <footer class="flex flex-col gap-sm">
         <div id="online-host-hint" class="lobby-summary text-label-sm text-muted"></div>
+        <button id="online-ready-btn" type="button" class="btn-secondary pressable" hidden>
+          <span data-icon="check_circle" class="icon" style="width:18px;height:18px;"></span>
+          <span id="online-ready-label">I'm Ready</span>
+        </button>
         <button id="online-start-btn" type="button" class="btn-primary pressable" hidden>
           <span data-icon="play_circle" class="icon" style="width:18px;height:18px;"></span>
-          <span>Start Game</span>
+          <span>Start Match</span>
         </button>
         <button id="online-leave-btn" type="button" class="btn-secondary pressable">
           <span data-icon="logout" class="icon" style="width:16px;height:16px;"></span>

@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LudoX</string>
+    <string name="update_eyebrow">NEW RELEASE</string>
+    <string name="update_title">Update Available!</string>
+    <string name="update_subtitle">A newer version of LudoX is ready to install.</string>
+    <string name="update_installed_label">INSTALLED</string>
+    <string name="update_latest_label">LATEST</string>
+    <string name="update_arrow">&#8594;</string>
+    <string name="update_whats_new">WHAT\'S NEW</string>
+    <string name="update_default_notes">Bug fixes, performance improvements, and gameplay polish.</string>
+    <string name="update_security_note">Verified HTTPS link from github.com/arunaksha73/LudoX</string>
+    <string name="update_download_btn">Download Update</string>
+    <string name="update_later_btn">Later</string>
+    <string name="update_open_error">No browser app found to open the download link.</string>
 </resources>

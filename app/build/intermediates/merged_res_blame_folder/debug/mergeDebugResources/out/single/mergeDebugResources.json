@@ -32,6 +32,10 @@
         "source": "com.ludotable.game.app-main-25:/mipmap-mdpi/ic_launcher_round.png"
     },
     {
+        "merged": "com.ludotable.game.app-debug-23:/xml_network_security_config.xml.flat",
+        "source": "com.ludotable.game.app-debug-24:/xml/network_security_config.xml"
+    },
+    {
         "merged": "com.ludotable.game.app-debug-23:/mipmap-xxhdpi_ic_launcher_foreground.png.flat",
         "source": "com.ludotable.game.app-main-25:/mipmap-xxhdpi/ic_launcher_foreground.png"
     },
@@ -50,6 +54,10 @@
     {
         "merged": "com.ludotable.game.app-debug-23:/mipmap-xxhdpi_ic_launcher_round.png.flat",
         "source": "com.ludotable.game.app-main-25:/mipmap-xxhdpi/ic_launcher_round.png"
+    },
+    {
+        "merged": "com.ludotable.game.app-debug-23:/layout_dialog_update_available.xml.flat",
+        "source": "com.ludotable.game.app-main-25:/layout/dialog_update_available.xml"
     },
     {
         "merged": "com.ludotable.game.app-debug-23:/mipmap-anydpi-v26_ic_launcher_round.xml.flat",

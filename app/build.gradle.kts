@@ -2,6 +2,12 @@ plugins {
     id("com.android.application")
 }
 
+val prodServerUrl = "https://play.ludox.app"
+val debugServerOverride = (project.findProperty("LUDOX_SERVER_URL") as String?)?.trim().orEmpty()
+
+fun escapeBuildConfigString(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = "com.ludotable.game"
     compileSdk = 36
@@ -14,11 +20,13 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "ONLINE_SERVER_URL", escapeBuildConfigString(prodServerUrl))
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            buildConfigField("String", "ONLINE_SERVER_URL", escapeBuildConfigString(prodServerUrl))
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -26,7 +34,13 @@ android {
         }
         debug {
             isDebuggable = true
+            val resolvedDebugUrl = if (debugServerOverride.isNotEmpty()) debugServerOverride else prodServerUrl
+            buildConfigField("String", "ONLINE_SERVER_URL", escapeBuildConfigString(resolvedDebugUrl))
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {
@@ -39,8 +53,8 @@ dependencies {
     implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))
     implementation("androidx.appcompat:appcompat:1.7.1")
 
-    // Firebase Anonymous Auth + Realtime Database for Online Multiplayer (native SDK, zero WebView CDN)
-    implementation(platform("com.google.firebase:firebase-bom:34.1.0"))
-    implementation("com.google.firebase:firebase-auth")
-    implementation("com.google.firebase:firebase-database")
+    // Authoritative Socket.IO client (native Java, keeps WebView setBlockNetworkLoads(true))
+    implementation("io.socket:socket.io-client:2.1.2") {
+        exclude(group = "org.json", module = "json")
+    }
 }

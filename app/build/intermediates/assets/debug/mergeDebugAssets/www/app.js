@@ -5,6 +5,8 @@
   const E = window.LudoEngine;
   const A = window.LudoAudio;
   const I = window.LudoIcons;
+  const M = window.LudoMultiplayer;
+  const ONLINE_TURN_SECONDS = 30;
 
   const AVATARS = ['crown', 'pets', 'star', 'bolt', 'sports_esports'];
   const BOT_NAMES = ['Mia', 'Aria', 'Kai', 'Noah'];
@@ -144,6 +146,21 @@
   let yardSlots = {}; // "color,idx" -> DOM element
   let centerFinishGroup = null;
   let currentLegalMoves = [];
+
+  // Online Multiplayer state
+  let isOnlineGame = false;
+  let onlineRoom = null;
+  let onlineTimerInterval = null;
+  let lastSeenDiceSeq = 0;
+  let lastSeenActionSeq = 0;
+  let onlineSubmitting = false;
+  let onlineFinishedShown = false;
+  let onlineAvatar = profile.avatar || 'crown';
+  let onlineMmTarget = 2;
+  let onlineCreateMax = 4;
+  let pendingDeepLinkCode = '';
+  let onlineHubBusy = null; // null | 'mm' | 'create' | 'join' | 'rejoin'
+  let onlineLastConnError = '';
 
   const $ = (id) => document.getElementById(id);
 
@@ -295,6 +312,9 @@
     const map = {
       'home-menu': 'screen-home-menu',
       'home-lobby': 'screen-home-lobby',
+      'online-hub': 'screen-online-hub',
+      'online-matchmaking': 'screen-online-matchmaking',
+      'online-lobby': 'screen-online-lobby',
       'solo-setup': 'screen-solo-setup',
       'active-board': 'screen-active-board',
       'match-results': 'screen-match-results',
@@ -309,15 +329,19 @@
 
     if (name === 'active-board') {
       startMatchTimer();
+      if (isOnlineGame) startOnlineTimer();
     } else {
       stopMatchTimer();
-      if (activeMatch && activeMatch.status === 'ACTIVE') {
+      stopOnlineTimer();
+      if (!isOnlineGame && activeMatch && activeMatch.status === 'ACTIVE') {
         S.saveActiveMatch(activeMatch);
       }
     }
 
     if (name === 'home-menu') refreshHomeMenu();
     if (name === 'home-lobby') refreshLobby();
+    if (name === 'online-hub') refreshOnlineHub();
+    if (name === 'online-lobby') refreshOnlineLobby();
     if (name === 'solo-setup') refreshSoloSetup();
     if (name === 'settings-rules') refreshSettings();
     if (name === 'statistics-history') refreshStats();
@@ -819,9 +843,10 @@
           <div class="flex items-center gap-xs min-w-0">
             <span class="tray-name">${escapeHtml(player.name)}</span>
             ${player.role === 'Bot' ? '<span class="text-label-sm text-muted" style="font-size:10px;">Bot</span>' : ''}
+            ${isOnlineGame ? `<span class="tray-online-dot${player.online === false ? ' is-offline' : ''}" aria-label="${player.online === false ? 'Offline' : 'Online'}"></span>` : ''}
             ${isActive ? `<span class="active-dot bg-ludo-${color}" aria-label="Active turn"></span>` : ''}
           </div>
-          <div class="text-label-sm text-muted tabular-nums">${homeCount}/4 Home</div>
+          <div class="text-label-sm text-muted tabular-nums">${homeCount}/4 Home${isOnlineGame && player.departed ? ' · Left' : (isOnlineGame && player.online === false ? ' · Reconnecting' : '')}</div>
         </div>
       `;
     });
@@ -840,13 +865,16 @@
     if (Object.keys(boardCells).length === 0) buildBoardSkeleton();
 
     const current = E.getCurrentPlayer(activeMatch);
+    const canActLocal = !isOnlineGame || isMyOnlineTurn();
     const isHumanTurnWaiting =
       current.role === 'Human' &&
+      canActLocal &&
+      !onlineSubmitting &&
       activeMatch.status === 'ACTIVE' &&
       activeMatch.phase === 'ROLLING' &&
       !isBusy;
     const movableSet = new Set();
-    if (highlightMoves && current.role === 'Human' && !isBusy) {
+    if (highlightMoves && current.role === 'Human' && canActLocal && !isBusy && !onlineSubmitting) {
       highlightMoves.forEach((m) => movableSet.add(m.pawnIdx));
     }
 
@@ -1069,21 +1097,44 @@
     const curr = E.getCurrentPlayer(activeMatch);
     $('turn-callout').textContent = `${curr.name}'s Turn`;
 
+    const turnBar = $('online-turn-bar');
+    if (turnBar) {
+      turnBar.hidden = !isOnlineGame;
+      if (isOnlineGame && onlineRoom) {
+        $('online-board-code').textContent = onlineRoom.roomCode || '';
+        const connDot = $('online-board-conn');
+        if (connDot) {
+          connDot.className = `online-status-dot ${M.isConnected() ? 'is-online' : 'is-offline'}`;
+        }
+      }
+    }
+
     const rollBtn = $('roll-btn');
     const dieBtn = $('die-face');
-    const canHumanRoll = activeMatch.phase === 'ROLLING' && curr.role === 'Human' && !isBusy && activeMatch.status === 'ACTIVE';
+    const myTurn = !isOnlineGame || isMyOnlineTurn();
+    const canHumanRoll = activeMatch.phase === 'ROLLING' && curr.role === 'Human' && myTurn && !isBusy && !onlineSubmitting && activeMatch.status === 'ACTIVE';
     rollBtn.disabled = !canHumanRoll;
     dieBtn.disabled = !canHumanRoll;
     dieBtn.classList.toggle('is-ready', canHumanRoll);
 
     if (activeMatch.phase === 'ROLLING') {
-      $('turn-hint').textContent = curr.role === 'Bot'
-        ? 'Bot is rolling…'
-        : (activeMatch.consecutiveSixes > 0 ? `Bonus roll (${activeMatch.consecutiveSixes}×6)` : 'Tap Roll Dice');
+      if (isOnlineGame && !myTurn) {
+        $('turn-hint').textContent = curr.online === false
+          ? `${curr.name} disconnected…`
+          : `Waiting for ${curr.name}…`;
+      } else {
+        $('turn-hint').textContent = curr.role === 'Bot'
+          ? 'Bot is rolling…'
+          : (activeMatch.consecutiveSixes > 0 ? `Bonus roll (${activeMatch.consecutiveSixes}×6)` : 'Tap Roll Dice');
+      }
     } else if (activeMatch.phase === 'MOVING') {
-      $('turn-hint').textContent = curr.role === 'Bot'
-        ? `Bot rolled ${activeMatch.dice}`
-        : `Rolled ${activeMatch.dice} · Tap a ${E.COLOR_META[curr.color].short} pawn`;
+      if (isOnlineGame && !myTurn) {
+        $('turn-hint').textContent = `${curr.name} rolled ${activeMatch.dice}…`;
+      } else {
+        $('turn-hint').textContent = curr.role === 'Bot'
+          ? `Bot rolled ${activeMatch.dice}`
+          : `Rolled ${activeMatch.dice} · Tap a ${E.COLOR_META[curr.color].short} pawn`;
+      }
     }
   }
 
@@ -1101,6 +1152,9 @@
   }
 
   function launchMatch(match) {
+    isOnlineGame = false;
+    onlineRoom = null;
+    stopOnlineTimer();
     activeMatch = match;
     isBusy = false;
     clearRollTimers();
@@ -1121,6 +1175,9 @@
       showToast('No saved match to continue');
       return;
     }
+    isOnlineGame = false;
+    onlineRoom = null;
+    stopOnlineTimer();
     isBusy = false;
     clearRollTimers();
     hideHandoffBanner();
@@ -1132,6 +1189,641 @@
     renderBoardAll();
     maybeTriggerBot();
     maybeAutoMoveSingle(500);
+  }
+
+  // ---------- 2B. Online Multiplayer (Authoritative Socket.IO) ----------
+  function getActiveMatchSettings() {
+    if (isOnlineGame && onlineRoom && onlineRoom.rules) {
+      return Object.assign({}, settings, onlineRoom.rules);
+    }
+    return settings;
+  }
+
+  function isMyOnlineTurn() {
+    if (!isOnlineGame || !onlineRoom) return true;
+    const myId = M.getPlayerId();
+    return !!myId && onlineRoom.currentTurn === myId;
+  }
+
+  function roomToMatch(room) {
+    const rawPlayers = Array.isArray(room && room.players) ? room.players : [];
+    const players = rawPlayers.map((p) => ({
+      uid: p.playerId,
+      color: p.color || 'red',
+      name: (p.name || 'Player').slice(0, 16),
+      role: 'Human',
+      avatar: p.avatar || 'crown',
+      difficulty: 'Medium',
+      pawns: Array.isArray(p.tokens) && p.tokens.length === 4 ? p.tokens.map((v) => Number(v)) : [-1, -1, -1, -1],
+      captures: Number(p.captures) || 0,
+      online: p.connected !== false,
+      departed: !!p.departed,
+      ready: !!p.ready,
+      lastSeen: Number(p.lastSeen) || 0
+    }));
+
+    const curIdx = Math.max(0, players.findIndex((p) => p.uid === room.currentTurn));
+    const winner = room.winnerId ? players.find((p) => p.uid === room.winnerId) : null;
+
+    return {
+      version: 1,
+      id: `online_${room.roomCode}`,
+      title: `Room ${room.roomCode}`,
+      mode: 'online',
+      modeLabel: room.isMatchmade ? 'Quick Match' : 'Online Match',
+      roomCode: room.roomCode,
+      hostId: room.hostId,
+      difficulty: 'Medium',
+      quickTable: false,
+      players,
+      currentIdx: curIdx,
+      turnNumber: Number(room.turnNumber) || 1,
+      dice: room.diceValue >= 1 && room.diceValue <= 6 ? Number(room.diceValue) : null,
+      consecutiveSixes: Number(room.consecutiveSixes) || 0,
+      phase: room.phase || 'ROLLING',
+      status: room.status === 'playing' ? 'ACTIVE' : room.status === 'finished' ? 'FINISHED' : 'WAITING',
+      elapsedSec: activeMatch && activeMatch.id === `online_${room.roomCode}` ? (activeMatch.elapsedSec || 0) : 0,
+      turnStartedAt: Number(room.turnStartedAt) || M.getServerNow(),
+      turnDeadline: Number(room.turnDeadline) || (M.getServerNow() + ONLINE_TURN_SECONDS * 1000),
+      winnerColor: winner ? winner.color : null,
+      rankings: Array.isArray(room.rankings) ? room.rankings.map((r) => Object.assign({}, r, { role: 'Human' })) : []
+    };
+  }
+
+  function updateOnlineConnPills() {
+    const conn = M.isConnected();
+    const netOk = M.isNetworkAvailable();
+    const st = M.getConnectionState ? M.getConnectionState() : (conn ? 'connected' : 'connecting');
+
+    const hubPill = $('online-conn-pill');
+    if (hubPill) {
+      if (!netOk || st === 'no-net') {
+        hubPill.className = 'pill pill--role';
+        hubPill.textContent = 'No Net';
+      } else if (conn || st === 'connected') {
+        hubPill.className = 'pill pill--offline';
+        hubPill.textContent = 'Online';
+      } else if (st === 'error') {
+        hubPill.className = 'pill pill--role';
+        hubPill.textContent = 'Offline';
+      } else {
+        hubPill.className = 'pill pill--role';
+        hubPill.textContent = 'Connecting…';
+      }
+    }
+
+    const lobbyPill = $('online-lobby-conn-pill');
+    if (lobbyPill) {
+      lobbyPill.className = `pill ${conn && netOk ? 'pill--offline' : 'pill--role'}`;
+      lobbyPill.textContent = conn && netOk ? 'Connected' : (st === 'error' ? 'Offline' : 'Reconnecting…');
+    }
+
+    const boardDot = $('online-board-conn');
+    if (boardDot) {
+      boardDot.className = `online-status-dot ${conn && netOk ? 'is-online' : 'is-offline'}`;
+    }
+
+    updateOnlineHubUI();
+  }
+
+  function updateOnlineHubUI() {
+    const nameInput = $('online-player-name');
+    const nameVal = (nameInput ? nameInput.value : M.getLocalName()).trim();
+    const hasName = nameVal.length > 0;
+    const netOk = M.isNetworkAvailable();
+    const conn = M.isConnected();
+    const st = M.getConnectionState ? M.getConnectionState() : (conn ? 'connected' : 'connecting');
+    const errMsg = onlineLastConnError || (M.getConnectionError ? M.getConnectionError() : '');
+
+    const banner = $('online-config-banner');
+    const bannerText = $('online-config-text');
+    const retryBtn = $('online-retry-btn');
+
+    if (banner && bannerText) {
+      if (!netOk || st === 'no-net') {
+        banner.hidden = false;
+        bannerText.textContent = 'No internet connection detected. Check Wi-Fi or mobile data and tap Retry.';
+        if (retryBtn) retryBtn.hidden = false;
+      } else if (st === 'error') {
+        banner.hidden = false;
+        bannerText.textContent = errMsg || `Unable to reach LudoX server (${M.getServerUrl ? M.getServerUrl() : 'https://play.ludox.app'}).`;
+        if (retryBtn) retryBtn.hidden = false;
+      } else if (!hasName) {
+        banner.hidden = false;
+        bannerText.textContent = 'Enter your player name (1–16 characters) to play online.';
+        if (retryBtn) retryBtn.hidden = true;
+      } else {
+        banner.hidden = true;
+        if (retryBtn) retryBtn.hidden = true;
+      }
+    }
+
+    const mmBtn = $('online-mm-btn');
+    const mmLabel = $('online-mm-label');
+    const createBtn = $('online-create-btn');
+    const createLabel = $('online-create-label');
+    const joinBtn = $('online-join-btn');
+    const rejoinBtn = $('online-rejoin-btn');
+
+    const readyToAct = netOk && conn && hasName && !onlineHubBusy;
+    if (mmBtn) mmBtn.disabled = !readyToAct;
+    if (createBtn) createBtn.disabled = !readyToAct;
+    if (joinBtn) joinBtn.disabled = !readyToAct;
+    if (rejoinBtn) rejoinBtn.disabled = !netOk || !conn || !!onlineHubBusy;
+
+    if (mmLabel) {
+      mmLabel.textContent = onlineHubBusy === 'mm'
+        ? 'Searching…'
+        : (!netOk || st === 'no-net' ? 'No Internet' : (conn ? 'Find Match' : (st === 'error' ? 'Server Offline' : 'Connecting…')));
+    }
+    if (createLabel) {
+      createLabel.textContent = onlineHubBusy === 'create'
+        ? 'Creating…'
+        : (!netOk || st === 'no-net' ? 'No Internet' : (conn ? 'Create Room' : (st === 'error' ? 'Server Offline' : 'Connecting…')));
+    }
+    if (joinBtn) {
+      joinBtn.textContent = onlineHubBusy === 'join' ? 'Joining…' : 'Join';
+    }
+  }
+
+  function refreshOnlineHub(forceConnect) {
+    const nameInput = $('online-player-name');
+    if (nameInput && !nameInput.value) {
+      nameInput.value = M.getLocalName();
+    }
+    const avIcon = $('online-avatar-icon');
+    if (avIcon) {
+      avIcon.setAttribute('data-icon', onlineAvatar);
+      I.hydrateIcons($('online-avatar-btn'));
+    }
+
+    document.querySelectorAll('#online-mm-count-btns [data-mm-count]').forEach((b) => {
+      const active = Number(b.dataset.mmCount) === onlineMmTarget;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+    document.querySelectorAll('#online-create-count-btns [data-create-count]').forEach((b) => {
+      const active = Number(b.dataset.createCount) === onlineCreateMax;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+
+    const curState = M.getConnectionState ? M.getConnectionState() : 'idle';
+    if (forceConnect || (curState !== 'connected' && curState !== 'connecting')) {
+      onlineLastConnError = '';
+      M.connect(nameInput ? nameInput.value : M.getLocalName(), onlineAvatar, !!forceConnect);
+    }
+
+    const savedCode = M.getActiveRoomCode();
+    const rejoinBtn = $('online-rejoin-btn');
+    const rejoinMeta = $('online-rejoin-meta');
+    if (rejoinBtn && rejoinMeta) {
+      if (savedCode) {
+        rejoinBtn.hidden = false;
+        rejoinMeta.textContent = `Room ${savedCode} · Tap to reconnect`;
+      } else {
+        rejoinBtn.hidden = true;
+      }
+    }
+
+    updateOnlineConnPills();
+  }
+
+  function refreshOnlineLobby() {
+    updateOnlineConnPills();
+    if (!onlineRoom) return;
+    const code = onlineRoom.roomCode || '------';
+    const inviteUrl = onlineRoom.inviteUrl || M.buildInviteUrl(code);
+    $('online-room-code').textContent = code;
+    $('online-invite-url').textContent = inviteUrl;
+
+    const players = Array.isArray(onlineRoom.players) ? onlineRoom.players : [];
+    const maxP = Number(onlineRoom.maxPlayers) || 4;
+    $('online-players-count').textContent = `${players.length} / ${maxP}`;
+
+    const listEl = $('online-players-list');
+    listEl.innerHTML = '';
+
+    const myId = M.getPlayerId();
+    players.forEach((p) => {
+      const color = p.color || 'red';
+      const isOnline = p.connected !== false;
+      const isHost = p.playerId === onlineRoom.hostId;
+      const isMe = p.playerId === myId;
+
+      const row = document.createElement('div');
+      row.className = `seat-row bg-soft-${color}`;
+      const readyLabel = isHost ? 'Host' : (p.ready ? 'Ready' : 'Not Ready');
+      const readyClass = isHost ? 'online-tag--host' : (p.ready ? 'online-tag--ready' : 'online-tag--not-ready');
+      row.innerHTML = `
+        <div class="seat-info">
+          <span class="avatar-sm bg-ludo-${color}">${I.svgIcon(p.avatar || 'crown', 16)}</span>
+          <div class="seat-text">
+            <div class="flex items-center gap-xs">
+              <span class="seat-edit-name" style="font-size:14px;font-weight:700;">${escapeHtml(p.name || 'Player')}</span>
+              ${isMe ? '<span class="online-tag online-tag--you">You</span>' : ''}
+            </div>
+            <span class="flex items-center gap-xs">
+              <span class="online-status-dot ${isOnline ? 'is-online' : 'is-offline'}" aria-hidden="true"></span>
+              <span class="seat-sub">${E.COLOR_META[color] ? E.COLOR_META[color].short : color} · ${isOnline ? 'Online' : 'Offline'}</span>
+            </span>
+          </div>
+        </div>
+        <span class="online-tag ${readyClass} shrink-0">${readyLabel}</span>
+      `;
+      listEl.appendChild(row);
+    });
+
+    const amHost = !!myId && onlineRoom.hostId === myId;
+    const myPlayer = players.find((p) => p.playerId === myId);
+    const nonHostUnready = players.filter((p) => p.playerId !== onlineRoom.hostId && !p.ready).length;
+
+    const readyBtn = $('online-ready-btn');
+    const readyLabelEl = $('online-ready-label');
+    const startBtn = $('online-start-btn');
+    const hostHint = $('online-host-hint');
+
+    if (amHost) {
+      readyBtn.hidden = true;
+      startBtn.hidden = false;
+      const canStart = players.length >= 2 && nonHostUnready === 0;
+      startBtn.disabled = !canStart;
+      if (players.length < 2) {
+        hostHint.textContent = 'Share your code or WhatsApp link — need at least 2 players.';
+      } else if (nonHostUnready > 0) {
+        hostHint.textContent = `Waiting for ${nonHostUnready} player${nonHostUnready > 1 ? 's' : ''} to tap Ready…`;
+      } else {
+        hostHint.textContent = `${players.length} players ready! Tap Start Match.`;
+      }
+    } else {
+      startBtn.hidden = true;
+      readyBtn.hidden = false;
+      const amReady = !!(myPlayer && myPlayer.ready);
+      readyBtn.className = amReady ? 'btn-secondary pressable' : 'btn-primary pressable';
+      readyLabelEl.textContent = amReady ? 'Not Ready' : "I'm Ready";
+      hostHint.textContent = amReady
+        ? 'Ready! Waiting for the host to start…'
+        : "Tap I'm Ready when you're set to play.";
+    }
+  }
+
+  function enterOnlineMatch(room) {
+    isOnlineGame = true;
+    onlineRoom = room;
+    onlineFinishedShown = false;
+    onlineSubmitting = false;
+    isBusy = false;
+    lastSeenDiceSeq = room.lastDiceRoll && room.lastDiceRoll.seq ? Number(room.lastDiceRoll.seq) : 0;
+    lastSeenActionSeq = room.lastAction && room.lastAction.seq ? Number(room.lastAction.seq) : 0;
+
+    activeMatch = roomToMatch(room);
+    clearRollTimers();
+    hideHandoffBanner();
+    applyCosmetics();
+    const die = $('die-face');
+    if (die) die.classList.remove('is-rolling', 'is-six-burst', 'is-penalty-shake');
+    buildBoardSkeleton();
+    showScreen('active-board');
+    renderBoardAll();
+    if (isMyOnlineTurn() && activeMatch.phase === 'MOVING') {
+      maybeAutoMoveSingle();
+    }
+  }
+
+  function animateRemoteDieRoll(rollVal, callback) {
+    const speed = getAnimSpeed();
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const die = $('die-face');
+    const cube = ensureDieCube();
+    A.play('roll');
+    haptic('roll');
+
+    if (!reducedMotion && die && cube) {
+      snapDieToFace(activeMatch ? activeMatch.dice : null);
+      die.classList.remove('is-ready', 'is-six-burst', 'is-penalty-shake', 'is-rolling');
+      void die.offsetWidth;
+
+      dieSpinDir = -dieSpinDir;
+      const extraX = (Math.random() < 0.5 ? 2 : 3) * 360;
+      const extraY = (Math.random() < 0.5 ? 2 : 3) * 360 * dieSpinDir;
+      const targetRot = DIE_ROTATIONS[rollVal] || DIE_ROTATIONS[6];
+
+      cube.classList.add('is-spinning');
+      die.classList.add('is-rolling');
+      cube.style.transform = `translateZ(var(--die-neg-half)) rotateX(${targetRot.x + extraX}deg) rotateY(${targetRot.y + extraY}deg)`;
+
+      landSoundTimer = window.setTimeout(() => {
+        landSoundTimer = null;
+        if (currentScreen !== 'active-board') return;
+        A.play('step');
+        haptic('step');
+      }, Math.round(420 / speed));
+    }
+
+    rollTimer = window.setTimeout(() => {
+      rollTimer = null;
+      if (die) die.classList.remove('is-rolling');
+      snapDieToFace(rollVal);
+      if (rollVal === 6 && !reducedMotion) {
+        triggerDieClass('is-six-burst');
+      }
+      if (typeof callback === 'function') callback();
+    }, reducedMotion ? Math.round(160 / speed) : Math.round(680 / speed));
+  }
+
+  function handleOnlineEvent(eventName, data) {
+    if (eventName === 'connecting') {
+      onlineLastConnError = '';
+      updateOnlineConnPills();
+      return;
+    }
+
+    if (eventName === 'auth:ready') {
+      onlineLastConnError = '';
+      updateOnlineConnPills();
+      if (pendingDeepLinkCode) {
+        attemptPendingDeepLinkJoin();
+      }
+      return;
+    }
+
+    if (eventName === 'auth:error' || eventName === 'connect_error' || eventName === 'error') {
+      onlineLastConnError = (data && data.error) ? String(data.error) : 'Unable to reach online server.';
+      updateOnlineConnPills();
+      if (currentScreen === 'online-hub' || currentScreen === 'online-matchmaking' || currentScreen === 'online-lobby') {
+        showToast(onlineLastConnError, 2600);
+      }
+      return;
+    }
+
+    if (eventName === 'matchmaking:queue') {
+      if (currentScreen === 'online-matchmaking' && Number(data.targetPlayers) === onlineMmTarget) {
+        $('online-mm-count').textContent = `${data.count || 0} / ${onlineMmTarget} Waiting`;
+      }
+      return;
+    }
+
+    if (eventName === 'matchmaking:matched' && data.room) {
+      onlineRoom = data.room;
+      showToast('Match found! Starting game…', 1400);
+      enterOnlineMatch(data.room);
+      return;
+    }
+
+    if (eventName === 'room:expired') {
+      onlineRoom = null;
+      stopOnlineTimer();
+      isOnlineGame = false;
+      showToast('Room expired');
+      showScreen('online-hub');
+      return;
+    }
+
+    if (eventName === 'player:disconnected') {
+      if (isOnlineGame && currentScreen === 'active-board') {
+        showToast(`${data.name || 'Player'} disconnected — waiting to reconnect…`, 2200);
+      }
+      return;
+    }
+
+    if (eventName === 'player:reconnected') {
+      if (isOnlineGame && currentScreen === 'active-board') {
+        showToast(`${data.name || 'Player'} reconnected!`, 1600);
+      }
+      return;
+    }
+
+    if (eventName === 'turn:skipped') {
+      if (isOnlineGame && currentScreen === 'active-board') {
+        showToast(data.reason === 'timeout' ? 'Turn timer expired — turn passed' : 'Disconnected player turn skipped', 1800);
+      }
+      return;
+    }
+
+    if (eventName === 'room:state' || eventName === 'game:started') {
+      const room = eventName === 'game:started' ? data.room : data;
+      if (room && room.roomCode) {
+        handleOnlineRoomState(room);
+      }
+    }
+  }
+
+  function handleOnlineRoomState(room) {
+    onlineRoom = room;
+    if (room.status === 'waiting') {
+      if (currentScreen === 'online-lobby') {
+        refreshOnlineLobby();
+      } else if (currentScreen === 'online-hub' || currentScreen === 'online-matchmaking') {
+        showScreen('online-lobby');
+      }
+      return;
+    }
+
+    if (room.status === 'playing') {
+      if (!isOnlineGame || currentScreen !== 'active-board') {
+        enterOnlineMatch(room);
+        return;
+      }
+
+      const nextMatch = roomToMatch(room);
+      const diceEvt = room.lastDiceRoll && room.lastDiceRoll.seq ? room.lastDiceRoll : null;
+      const actionEvt = room.lastAction && room.lastAction.seq ? room.lastAction : null;
+      const hasNewDice = diceEvt && Number(diceEvt.seq) !== lastSeenDiceSeq;
+      const hasNewAction = actionEvt && Number(actionEvt.seq) !== lastSeenActionSeq;
+
+      onlineSubmitting = false;
+
+      if (hasNewDice) {
+        lastSeenDiceSeq = Number(diceEvt.seq);
+        isBusy = true;
+        document.querySelectorAll('.is-turn-bounce').forEach((el) => el.classList.remove('is-turn-bounce'));
+
+        const finishDiceSync = () => {
+          activeMatch = nextMatch;
+          if (diceEvt.forfeited) {
+            triggerDieClass('is-penalty-shake');
+            A.play('penalty');
+            haptic('penalty');
+            showToast('Three 6s! Turn forfeited', 1800);
+          } else if (diceEvt.noMoves) {
+            showToast(`Rolled ${diceEvt.roll} · No legal moves`, 1400);
+          }
+          isBusy = false;
+          renderBoardAll();
+          if (isMyOnlineTurn() && activeMatch.phase === 'MOVING') {
+            maybeAutoMoveSingle();
+          }
+        };
+
+        if (diceEvt.skipped) {
+          finishDiceSync();
+        } else {
+          animateRemoteDieRoll(Number(diceEvt.roll) || 6, finishDiceSync);
+        }
+        return;
+      }
+
+      if (hasNewAction) {
+        lastSeenActionSeq = Number(actionEvt.seq);
+        isBusy = true;
+        const hopPath = Array.isArray(actionEvt.path) ? actionEvt.path : [];
+
+        const applyAfterHop = () => {
+          activeMatch = nextMatch;
+          isBusy = false;
+          renderBoardAll();
+          if (Array.isArray(actionEvt.captured) && actionEvt.captured.length > 0) {
+            A.play('capture');
+            haptic('capture');
+            spawnCaptureVfx(actionEvt.captured, actionEvt.color);
+            showToast(`${actionEvt.playerName || 'Player'} captured a pawn!`, 1500);
+          } else if (actionEvt.reachedHome) {
+            A.play('home');
+            haptic('home');
+            showToast(`${actionEvt.playerName || 'Player'} brought a pawn home!`, 1400);
+          }
+        };
+
+        if (activeMatch && hopPath.length > 0) {
+          animateHopSteps(actionEvt.color, Number(actionEvt.pawnIdx), hopPath, applyAfterHop);
+        } else {
+          applyAfterHop();
+        }
+        return;
+      }
+
+      if (!isBusy) {
+        activeMatch = nextMatch;
+        renderBoardAll();
+      } else {
+        renderTrays();
+      }
+      return;
+    }
+
+    if (room.status === 'finished' && !onlineFinishedShown) {
+      onlineFinishedShown = true;
+      stopOnlineTimer();
+      activeMatch = roomToMatch(room);
+      isBusy = false;
+      A.play('win');
+      haptic('win');
+      finishMatch(activeMatch);
+    }
+  }
+
+  function startOnlineTimer() {
+    stopOnlineTimer();
+    onlineTimerInterval = window.setInterval(() => {
+      if (!isOnlineGame || currentScreen !== 'active-board' || !onlineRoom || onlineRoom.status !== 'playing') {
+        return;
+      }
+      const now = M.getServerNow();
+      const deadline = Number(onlineRoom.turnDeadline) || (now + ONLINE_TURN_SECONDS * 1000);
+      const remainingMs = Math.max(0, deadline - now);
+      const remainingSec = Math.ceil(remainingMs / 1000);
+      const ratio = Math.max(0, Math.min(1, remainingMs / (ONLINE_TURN_SECONDS * 1000)));
+
+      const fill = $('online-timer-fill');
+      const txt = $('online-timer-text');
+      if (fill) {
+        fill.style.transform = `scaleX(${ratio})`;
+        fill.classList.toggle('is-urgent', remainingSec <= 8);
+      }
+      if (txt) {
+        txt.textContent = `${remainingSec}s`;
+        txt.classList.toggle('is-urgent', remainingSec <= 8);
+      }
+    }, 250);
+  }
+
+  function stopOnlineTimer() {
+    if (onlineTimerInterval !== null) {
+      window.clearInterval(onlineTimerInterval);
+      onlineTimerInterval = null;
+    }
+  }
+
+  function submitOnlineRoll() {
+    if (!onlineRoom || !activeMatch || !isMyOnlineTurn() || onlineSubmitting || isBusy) return;
+    onlineSubmitting = true;
+    isBusy = true;
+    clearRollTimers();
+    refreshBoardHeaderAndTray();
+    document.querySelectorAll('.is-turn-bounce').forEach((el) => el.classList.remove('is-turn-bounce'));
+
+    M.rollDice().catch((err) => {
+      onlineSubmitting = false;
+      isBusy = false;
+      showToast(err && err.message ? err.message : 'Unable to roll dice');
+      renderBoardAll();
+    });
+  }
+
+  function submitOnlineMove(pawnIdx) {
+    if (!onlineRoom || !activeMatch || !isMyOnlineTurn() || onlineSubmitting || isBusy) return;
+    clearAutoMoveTimer();
+    onlineSubmitting = true;
+    isBusy = true;
+    refreshBoardHeaderAndTray();
+
+    M.movePawn(pawnIdx).catch((err) => {
+      onlineSubmitting = false;
+      isBusy = false;
+      showToast(err && err.message ? err.message : 'Invalid move');
+      renderBoardAll();
+    });
+  }
+
+  function leaveOnlineRoomFlow() {
+    stopOnlineTimer();
+    isOnlineGame = false;
+    onlineRoom = null;
+    onlineSubmitting = false;
+    onlineFinishedShown = false;
+    M.leaveRoom();
+    showScreen('online-hub');
+  }
+
+  function handleIncomingDeepLink(roomCode) {
+    const clean = String(roomCode || '').trim();
+    if (!/^\d{6}$/.test(clean)) return;
+    pendingDeepLinkCode = clean;
+    const codeInput = $('online-join-code');
+    if (codeInput) codeInput.value = clean;
+    showScreen('online-hub');
+
+    const savedName = M.getLocalName();
+    if (!savedName) {
+      showToast(`Invited to room ${clean}! Enter your name to join.`, 2500);
+      const nameInput = $('online-player-name');
+      if (nameInput) nameInput.focus();
+      return;
+    }
+    if (M.isConnected()) {
+      attemptPendingDeepLinkJoin();
+    } else {
+      showToast(`Connecting to join room ${clean}…`, 2200);
+      M.connect(savedName, onlineAvatar);
+    }
+  }
+
+  function attemptPendingDeepLinkJoin() {
+    if (!pendingDeepLinkCode || !M.isConnected()) return;
+    const code = pendingDeepLinkCode;
+    pendingDeepLinkCode = '';
+    const name = ($('online-player-name')?.value || '').trim() || M.getLocalName() || 'Player';
+    M.joinRoom(code, name, onlineAvatar)
+      .then((res) => {
+        if (res.room) {
+          onlineRoom = res.room;
+          if (res.room.status === 'playing') enterOnlineMatch(res.room);
+          else showScreen('online-lobby');
+        }
+      })
+      .catch((err) => {
+        showToast(err && err.message ? err.message : 'Could not join invited room', 2800);
+      });
   }
 
   function maybeAutoMoveSingle(delayMs) {
@@ -1207,6 +1899,10 @@
 
   function performRoll() {
     if (!activeMatch || activeMatch.status !== 'ACTIVE' || activeMatch.phase !== 'ROLLING' || isBusy) return;
+    if (isOnlineGame) {
+      submitOnlineRoll();
+      return;
+    }
     isBusy = true;
     clearRollTimers();
     hideHandoffBanner();
@@ -1318,6 +2014,7 @@
 
   function onHumanSelectPawn(pawnIdx) {
     if (!activeMatch || activeMatch.status !== 'ACTIVE' || activeMatch.phase !== 'MOVING' || isBusy) return;
+    if (isOnlineGame && !isMyOnlineTurn()) return;
     const curr = E.getCurrentPlayer(activeMatch);
     if (curr.role !== 'Human') return;
     const valid = currentLegalMoves.some((m) => m.pawnIdx === pawnIdx);
@@ -1434,6 +2131,10 @@
 
   function performMove(pawnIdx) {
     if (!activeMatch || activeMatch.status !== 'ACTIVE' || activeMatch.phase !== 'MOVING' || isBusy) return;
+    if (isOnlineGame) {
+      submitOnlineMove(pawnIdx);
+      return;
+    }
     const curr = E.getCurrentPlayer(activeMatch);
     const move = currentLegalMoves.find((m) => m.pawnIdx === pawnIdx);
     if (!move) return;
@@ -1535,7 +2236,9 @@
 
     const modeBadge = match.mode === 'solo'
       ? `Solo vs ${match.difficulty} AI (${match.players.length}P)`
-      : `Pass & Play (${match.players.length}P)`;
+      : match.mode === 'online'
+        ? `${match.modeLabel || 'Online Match'} (${match.players.length}P)`
+        : `Pass & Play (${match.players.length}P)`;
 
     stats.recentMatches.unshift({
       id: match.id,
@@ -1837,6 +2540,240 @@
       S.saveLobby(lobby);
       showScreen('home-lobby');
     });
+    $('home-online-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      showScreen('online-hub');
+    });
+
+    // Online Hub, Matchmaking & Waiting Lobby
+    $('online-hub-back-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      showScreen('home-menu');
+    });
+    $('online-avatar-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      const idx = AVATARS.indexOf(onlineAvatar);
+      onlineAvatar = AVATARS[(idx + 1) % AVATARS.length];
+      refreshOnlineHub(false);
+    });
+    $('online-player-name').addEventListener('input', () => {
+      M.saveLocalName($('online-player-name').value);
+      updateOnlineHubUI();
+    });
+    $('online-join-code').addEventListener('input', () => {
+      const el = $('online-join-code');
+      el.value = el.value.replace(/\D/g, '').slice(0, 6);
+      const errEl = $('online-join-error');
+      if (errEl) errEl.hidden = true;
+    });
+    $('online-retry-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      onlineLastConnError = '';
+      refreshOnlineHub(true);
+    });
+    document.querySelectorAll('#online-mm-count-btns [data-mm-count]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        onlineMmTarget = Number(btn.dataset.mmCount) || 2;
+        document.querySelectorAll('#online-mm-count-btns [data-mm-count]').forEach((b) => {
+          const active = Number(b.dataset.mmCount) === onlineMmTarget;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+      });
+    });
+    document.querySelectorAll('#online-create-count-btns [data-create-count]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        onlineCreateMax = Number(btn.dataset.createCount) || 4;
+        document.querySelectorAll('#online-create-count-btns [data-create-count]').forEach((b) => {
+          const active = Number(b.dataset.createCount) === onlineCreateMax;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+      });
+    });
+    $('online-mm-btn').addEventListener('click', () => {
+      if (onlineHubBusy) return;
+      const name = ($('online-player-name').value || '').trim();
+      if (!name) {
+        showToast('Enter your player name first.');
+        $('online-player-name').focus();
+        return;
+      }
+      A.play('tap'); haptic('tap');
+      onlineHubBusy = 'mm';
+      updateOnlineHubUI();
+      M.joinMatchmaking(name, onlineAvatar, onlineMmTarget, {
+        consecutiveSixPenalty: !!settings.consecutiveSixPenalty,
+        captureBonusTurn: !!settings.captureBonusTurn,
+        safeStarCells: !!settings.safeStarCells
+      })
+        .then((res) => {
+          if (res.status === 'matched' && res.room) {
+            enterOnlineMatch(res.room);
+          } else {
+            $('online-mm-title').textContent = `Finding ${onlineMmTarget}-player match…`;
+            $('online-mm-count').textContent = `${res.queueCount || 1} / ${onlineMmTarget} Waiting`;
+            showScreen('online-matchmaking');
+          }
+        })
+        .catch((err) => showToast(err && err.message ? err.message : 'Unable to start matchmaking', 2600))
+        .finally(() => {
+          onlineHubBusy = null;
+          updateOnlineHubUI();
+        });
+    });
+    $('online-mm-cancel-btn').addEventListener('click', () => {
+      const cancelBtn = $('online-mm-cancel-btn');
+      if (cancelBtn.disabled) return;
+      cancelBtn.disabled = true;
+      A.play('tap'); haptic('tap');
+      M.cancelMatchmaking().finally(() => {
+        cancelBtn.disabled = false;
+        showScreen('online-hub');
+      });
+    });
+    $('online-rejoin-btn').addEventListener('click', () => {
+      if (onlineHubBusy) return;
+      const code = M.getActiveRoomCode();
+      if (!code) return;
+      A.play('tap'); haptic('tap');
+      onlineHubBusy = 'rejoin';
+      updateOnlineHubUI();
+      M.reconnectRoom(code)
+        .then((res) => {
+          if (res.room) {
+            onlineRoom = res.room;
+            if (res.room.status === 'playing') enterOnlineMatch(res.room);
+            else showScreen('online-lobby');
+          }
+        })
+        .catch((err) => {
+          showToast(err && err.message ? err.message : 'Could not rejoin room', 2600);
+          refreshOnlineHub(false);
+        })
+        .finally(() => {
+          onlineHubBusy = null;
+          updateOnlineHubUI();
+        });
+    });
+    $('online-create-btn').addEventListener('click', () => {
+      if (onlineHubBusy) return;
+      const name = ($('online-player-name').value || '').trim();
+      if (!name) {
+        showToast('Enter your player name first.');
+        $('online-player-name').focus();
+        return;
+      }
+      A.play('tap'); haptic('tap');
+      onlineHubBusy = 'create';
+      updateOnlineHubUI();
+      M.createRoom(name, onlineAvatar, onlineCreateMax, {
+        consecutiveSixPenalty: !!settings.consecutiveSixPenalty,
+        captureBonusTurn: !!settings.captureBonusTurn,
+        safeStarCells: !!settings.safeStarCells
+      })
+        .then((res) => {
+          onlineRoom = res.room || null;
+          showScreen('online-lobby');
+        })
+        .catch((err) => showToast(err && err.message ? err.message : 'Unable to create room', 2600))
+        .finally(() => {
+          onlineHubBusy = null;
+          updateOnlineHubUI();
+        });
+    });
+    $('online-join-btn').addEventListener('click', () => {
+      if (onlineHubBusy) return;
+      const name = ($('online-player-name').value || '').trim();
+      const errEl = $('online-join-error');
+      if (!name) {
+        showToast('Enter your player name first.');
+        $('online-player-name').focus();
+        return;
+      }
+      const code = ($('online-join-code').value || '').trim();
+      if (!/^\d{6}$/.test(code)) {
+        if (errEl) {
+          errEl.textContent = 'Enter a valid 6-digit room code.';
+          errEl.hidden = false;
+        }
+        showToast('Enter a valid 6-digit room code.');
+        $('online-join-code').focus();
+        return;
+      }
+      if (errEl) errEl.hidden = true;
+      A.play('tap'); haptic('tap');
+      onlineHubBusy = 'join';
+      updateOnlineHubUI();
+      M.joinRoom(code, name, onlineAvatar)
+        .then((res) => {
+          onlineRoom = res.room || null;
+          if (res.room && res.room.status === 'playing') {
+            enterOnlineMatch(res.room);
+          } else {
+            showScreen('online-lobby');
+          }
+        })
+        .catch((err) => {
+          const msg = err && err.message ? err.message : 'Unable to join room';
+          if (errEl) {
+            errEl.textContent = msg;
+            errEl.hidden = false;
+          }
+          showToast(msg, 2600);
+        })
+        .finally(() => {
+          onlineHubBusy = null;
+          updateOnlineHubUI();
+        });
+    });
+    $('online-lobby-back-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      leaveOnlineRoomFlow();
+    });
+    $('online-leave-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      leaveOnlineRoomFlow();
+    });
+    $('online-copy-code-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      const code = onlineRoom ? onlineRoom.roomCode : M.getActiveRoomCode();
+      M.copyRoomCode(code).then((ok) => {
+        showToast(ok ? `Copied code ${code}` : `Room code: ${code}`);
+      });
+    });
+    $('online-copy-link-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      const code = onlineRoom ? onlineRoom.roomCode : M.getActiveRoomCode();
+      const url = onlineRoom && onlineRoom.inviteUrl ? onlineRoom.inviteUrl : M.buildInviteUrl(code);
+      M.copyInviteLink(url).then((ok) => {
+        showToast(ok ? 'Invite link copied!' : url);
+      });
+    });
+    $('online-whatsapp-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      const code = onlineRoom ? onlineRoom.roomCode : M.getActiveRoomCode();
+      const url = onlineRoom && onlineRoom.inviteUrl ? onlineRoom.inviteUrl : M.buildInviteUrl(code);
+      M.shareInvite(code, url);
+    });
+    $('online-ready-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      if (!onlineRoom) return;
+      const myId = M.getPlayerId();
+      const me = (onlineRoom.players || []).find((p) => p.playerId === myId);
+      const nextReady = !(me && me.ready);
+      M.setReady(nextReady).catch((err) => {
+        showToast(err && err.message ? err.message : 'Unable to update ready status');
+      });
+    });
+    $('online-start-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      M.startGame().catch((err) => {
+        showToast(err && err.message ? err.message : 'Unable to start match');
+      });
+    });
     $('home-stats-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen('statistics-history'); });
     $('home-settings-btn').addEventListener('click', () => {
       A.play('tap'); haptic('tap');
@@ -1954,11 +2891,23 @@
     });
     $('leave-confirm-btn').addEventListener('click', () => {
       A.play('tap');
+      if (isOnlineGame) {
+        leaveOnlineRoomFlow();
+        return;
+      }
       if (activeMatch) S.saveActiveMatch(activeMatch);
       showScreen('home-lobby');
     });
     $('leave-home-btn').addEventListener('click', () => {
       A.play('tap');
+      if (isOnlineGame) {
+        stopOnlineTimer();
+        isOnlineGame = false;
+        onlineRoom = null;
+        M.leaveRoom();
+        showScreen('home-menu');
+        return;
+      }
       if (activeMatch) S.saveActiveMatch(activeMatch);
       showScreen('home-menu');
     });
@@ -1976,18 +2925,24 @@
       A.unlock();
       if (!activeMatch || isBusy) return;
       const curr = E.getCurrentPlayer(activeMatch);
-      if (curr.role === 'Human' && activeMatch.phase === 'ROLLING') performRoll();
+      if (curr.role === 'Human' && activeMatch.phase === 'ROLLING' && (!isOnlineGame || isMyOnlineTurn())) performRoll();
     });
     $('die-face').addEventListener('click', () => {
       A.unlock();
       if (!activeMatch || isBusy) return;
       const curr = E.getCurrentPlayer(activeMatch);
-      if (curr.role === 'Human' && activeMatch.phase === 'ROLLING') performRoll();
+      if (curr.role === 'Human' && activeMatch.phase === 'ROLLING' && (!isOnlineGame || isMyOnlineTurn())) performRoll();
     });
 
     // Results
     $('results-replay-btn').addEventListener('click', () => {
       A.play('tap'); haptic('tap');
+      if (lastResultMatch && lastResultMatch.mode === 'online') {
+        isOnlineGame = false;
+        onlineRoom = null;
+        showScreen('online-hub');
+        return;
+      }
       if (lastResultMatch) {
         const match = E.createMatch({
           title: lastResultMatch.title,
@@ -2008,7 +2963,16 @@
         showScreen('home-lobby');
       }
     });
-    $('results-lobby-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen('home-lobby'); });
+    $('results-lobby-btn').addEventListener('click', () => {
+      A.play('tap'); haptic('tap');
+      if (lastResultMatch && lastResultMatch.mode === 'online') {
+        isOnlineGame = false;
+        onlineRoom = null;
+        showScreen('online-hub');
+        return;
+      }
+      showScreen('home-lobby');
+    });
 
     // Settings
     $('settings-back-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen(settingsReturnScreen); });
@@ -2098,6 +3062,18 @@
         $(openModal).hidden = true;
         return 'handled';
       }
+      if (currentScreen === 'online-matchmaking') {
+        M.cancelMatchmaking().finally(() => showScreen('online-hub'));
+        return 'handled';
+      }
+      if (currentScreen === 'online-lobby') {
+        leaveOnlineRoomFlow();
+        return 'handled';
+      }
+      if (currentScreen === 'online-hub') {
+        showScreen('home-menu');
+        return 'handled';
+      }
       if (currentScreen === 'active-board') {
         $('modal-leave').hidden = false;
         return 'handled';
@@ -2122,7 +3098,8 @@
       const die = $('die-face');
       if (die) die.classList.remove('is-rolling', 'is-six-burst', 'is-penalty-shake');
       stopMatchTimer();
-      if (activeMatch && activeMatch.status === 'ACTIVE') {
+      stopOnlineTimer();
+      if (!isOnlineGame && activeMatch && activeMatch.status === 'ACTIVE') {
         S.saveActiveMatch(activeMatch);
       }
     },
@@ -2136,6 +3113,7 @@
       if (currentScreen === 'active-board') {
         S.setKeepScreenOn(true);
         startMatchTimer();
+        if (isOnlineGame) startOnlineTimer();
         if (activeMatch && activeMatch.status === 'ACTIVE') {
           renderDieFace(activeMatch.dice, false);
           refreshBoardHeaderAndTray();
@@ -2151,9 +3129,24 @@
     applyTheme(settings.darkTheme);
     applyAnimSpeed();
     applyCosmetics();
+    if (M) {
+      M.setHandlers({
+        onEvent: handleOnlineEvent,
+        onConnectionChange: () => updateOnlineConnPills(),
+        onDeepLink: handleIncomingDeepLink
+      });
+    }
     bindEvents();
     refreshHomeMenu();
     showScreen('home-menu');
+
+    // If app was cold-started via a WhatsApp / App Link invite URL, auto-route to join!
+    if (M) {
+      const pendingCode = M.consumePendingInvite();
+      if (pendingCode) {
+        handleIncomingDeepLink(pendingCode);
+      }
+    }
   }
 
   if (document.readyState === 'loading') {

@@ -31,7 +31,7 @@ public class MainActivity extends AppCompatActivity {
 
     private FrameLayout rootContainer;
     private WebView webView;
-    private FirebaseMultiplayerManager multiplayer;
+    private SocketMultiplayerManager multiplayer;
     private boolean currentDark = false;
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
@@ -114,8 +114,9 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        multiplayer = new FirebaseMultiplayerManager(this, webView);
+        multiplayer = new SocketMultiplayerManager(this, webView);
         webView.addJavascriptInterface(new LudoAndroidBridge(this, multiplayer), "AndroidBridge");
+        handleDeepLinkIntent(getIntent());
 
         rootContainer.addView(webView);
         setContentView(rootContainer);
@@ -151,6 +152,10 @@ public class MainActivity extends AppCompatActivity {
         });
 
         UpdateChecker.checkForUpdate(this);
+    }
+
+    public boolean isDarkTheme() {
+        return currentDark;
     }
 
     public void applySystemTheme(boolean isDark) {
@@ -222,6 +227,29 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleDeepLinkIntent(intent);
+    }
+
+    private void handleDeepLinkIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        Uri data = intent.getData();
+        if (data == null || !"https".equalsIgnoreCase(data.getScheme())) return;
+        String host = data.getHost();
+        if (host == null || !host.equalsIgnoreCase("play.ludox.app")) return;
+        String path = data.getPath();
+        if (path == null || !path.startsWith("/join/")) return;
+        String rawCode = path.substring("/join/".length()).trim();
+        int slash = rawCode.indexOf('/');
+        if (slash >= 0) rawCode = rawCode.substring(0, slash);
+        if (rawCode.matches("\\d{6}") && multiplayer != null) {
+            multiplayer.setPendingInviteCode(rawCode);
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         if (multiplayer != null) {
@@ -236,6 +264,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        UpdateChecker.dismissActiveDialog();
         if (multiplayer != null) {
             multiplayer.destroy();
             multiplayer = null;

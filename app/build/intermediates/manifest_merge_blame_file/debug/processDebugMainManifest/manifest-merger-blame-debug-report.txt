@@ -7,136 +7,168 @@
 7    <uses-sdk
 8        android:minSdkVersion="24"
 9        android:targetSdkVersion="36" />
-10
-11    <!-- Normal permission for tactile dice/pawn haptic feedback. No INTERNET permission. -->
-12    <uses-permission android:name="android.permission.VIBRATE" />
-12-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:5:5-66
-12-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:5:22-63
-13
-14    <permission
-14-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:22:5-24:47
-15        android:name="com.ludotable.game.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
-15-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:23:9-81
-16        android:protectionLevel="signature" />
-16-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:24:9-44
-17
-18    <uses-permission android:name="com.ludotable.game.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
-18-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:26:5-97
-18-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:26:22-94
-19
-20    <application
-20-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:7:5-30:19
-21        android:allowBackup="true"
-21-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:8:9-35
-22        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
-22-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:28:18-86
-23        android:debuggable="true"
-24        android:extractNativeLibs="false"
-25        android:hardwareAccelerated="true"
-25-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:14:9-43
-26        android:icon="@mipmap/ic_launcher"
-26-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:9:9-43
-27        android:label="@string/app_name"
-27-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:11:9-41
-28        android:roundIcon="@mipmap/ic_launcher_round"
-28-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:10:9-54
-29        android:supportsRtl="true"
-29-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:12:9-35
-30        android:theme="@style/Theme.LudoTable"
-30-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:15:9-47
-31        android:usesCleartextTraffic="false" >
-31-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:13:9-45
-32        <activity
-32-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:17:9-28:20
-33            android:name="com.ludotable.game.MainActivity"
-33-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:18:13-41
-34            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
-34-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:22:13-81
-35            android:exported="true"
-35-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:19:13-36
-36            android:launchMode="singleTop"
-36-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:21:13-43
-37            android:screenOrientation="portrait"
-37-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:20:13-49
-38            android:windowSoftInputMode="adjustResize" >
-38-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:23:13-55
-39            <intent-filter>
-39-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:24:13-27:29
-40                <action android:name="android.intent.action.MAIN" />
-40-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:25:17-69
-40-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:25:25-66
-41
-42                <category android:name="android.intent.category.LAUNCHER" />
-42-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:26:17-77
-42-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:26:27-74
-43            </intent-filter>
-44        </activity>
-45
-46        <provider
-46-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:24:9-32:20
-47            android:name="androidx.startup.InitializationProvider"
-47-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:25:13-67
-48            android:authorities="com.ludotable.game.androidx-startup"
-48-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:26:13-68
-49            android:exported="false" >
-49-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:27:13-37
-50            <meta-data
-50-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:29:13-31:52
-51                android:name="androidx.emoji2.text.EmojiCompatInitializer"
-51-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:30:17-75
-52                android:value="androidx.startup" />
-52-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:31:17-49
-53            <meta-data
-53-->[androidx.lifecycle:lifecycle-process:2.6.2] C:\Users\dasam\.gradle\caches\8.13\transforms\f92d59e1c02e9e565fcdb94fc88d3ec3\transformed\lifecycle-process-2.6.2\AndroidManifest.xml:29:13-31:52
-54                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
-54-->[androidx.lifecycle:lifecycle-process:2.6.2] C:\Users\dasam\.gradle\caches\8.13\transforms\f92d59e1c02e9e565fcdb94fc88d3ec3\transformed\lifecycle-process-2.6.2\AndroidManifest.xml:30:17-78
-55                android:value="androidx.startup" />
-55-->[androidx.lifecycle:lifecycle-process:2.6.2] C:\Users\dasam\.gradle\caches\8.13\transforms\f92d59e1c02e9e565fcdb94fc88d3ec3\transformed\lifecycle-process-2.6.2\AndroidManifest.xml:31:17-49
-56            <meta-data
-56-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:29:13-31:52
-57                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
-57-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:30:17-85
-58                android:value="androidx.startup" />
-58-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:31:17-49
-59        </provider>
+10    <!-- Normal permission for tactile dice/pawn haptic feedback. -->
+11    <uses-permission android:name="android.permission.VIBRATE" /> <!-- Required for Online Multiplayer and GitHub update checks (offline modes still work with no internet). -->
+11-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:5:5-66
+11-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:5:22-63
+12    <uses-permission android:name="android.permission.INTERNET" />
+12-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:7:5-67
+12-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:7:22-64
+13    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+13-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:8:5-79
+13-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:8:22-76
+14
+15    <permission
+15-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:22:5-24:47
+16        android:name="com.ludotable.game.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+16-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:23:9-81
+17        android:protectionLevel="signature" />
+17-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:24:9-44
+18
+19    <uses-permission android:name="com.ludotable.game.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+19-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:26:5-97
+19-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:26:22-94
+20
+21    <application
+21-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:10:5-44:19
+22        android:allowBackup="true"
+22-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:11:9-35
+23        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+23-->[androidx.core:core:1.13.0] C:\Users\dasam\.gradle\caches\8.13\transforms\ef7dcaad53081e7d69f21d1851ec034b\transformed\core-1.13.0\AndroidManifest.xml:28:18-86
+24        android:debuggable="true"
+25        android:extractNativeLibs="false"
+26        android:hardwareAccelerated="true"
+26-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:17:9-43
+27        android:icon="@mipmap/ic_launcher"
+27-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:12:9-43
+28        android:label="@string/app_name"
+28-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:14:9-41
+29        android:networkSecurityConfig="@xml/network_security_config"
+29-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\debug\AndroidManifest.xml:6:9-69
+30        android:roundIcon="@mipmap/ic_launcher_round"
+30-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:13:9-54
+31        android:supportsRtl="true"
+31-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:15:9-35
+32        android:theme="@style/Theme.LudoTable"
+32-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:18:9-47
+33        android:usesCleartextTraffic="true" >
+33-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:16:9-45
+34        <activity
+34-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:20:9-42:20
+35            android:name="com.ludotable.game.MainActivity"
+35-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:21:13-41
+36            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+36-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:25:13-81
+37            android:exported="true"
+37-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:22:13-36
+38            android:launchMode="singleTop"
+38-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:24:13-43
+39            android:screenOrientation="portrait"
+39-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:23:13-49
+40            android:windowSoftInputMode="adjustResize" >
+40-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:26:13-55
+41            <intent-filter>
+41-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:27:13-30:29
+42                <action android:name="android.intent.action.MAIN" />
+42-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:28:17-69
+42-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:28:25-66
+43
+44                <category android:name="android.intent.category.LAUNCHER" />
+44-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:29:17-77
+44-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:29:27-74
+45            </intent-filter>
+46
+47            <!-- Verified Android App Links for WhatsApp / Telegram room invite URLs -->
+48            <intent-filter android:autoVerify="true" >
+48-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:33:13-41:29
+48-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:33:28-53
+49                <action android:name="android.intent.action.VIEW" />
+49-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:34:17-69
+49-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:34:25-66
+50
+51                <category android:name="android.intent.category.DEFAULT" />
+51-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:35:17-76
+51-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:35:27-73
+52                <category android:name="android.intent.category.BROWSABLE" />
+52-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:36:17-78
+52-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:36:27-75
+53
+54                <data
+54-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:37:17-40:51
+55                    android:host="play.ludox.app"
+55-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:39:21-50
+56                    android:pathPrefix="/join/"
+56-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:40:21-48
+57                    android:scheme="https" />
+57-->C:\Users\dasam\OneDrive\Desktop\ANDstu\LudoTableAndroid\app\src\main\AndroidManifest.xml:38:21-43
+58            </intent-filter>
+59        </activity>
 60
-61        <receiver
-61-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:34:9-52:20
-62            android:name="androidx.profileinstaller.ProfileInstallReceiver"
-62-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:35:13-76
-63            android:directBootAware="false"
-63-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:36:13-44
-64            android:enabled="true"
-64-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:37:13-35
-65            android:exported="true"
-65-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:38:13-36
-66            android:permission="android.permission.DUMP" >
-66-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:39:13-57
-67            <intent-filter>
-67-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:40:13-42:29
-68                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
-68-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:41:17-91
-68-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:41:25-88
-69            </intent-filter>
-70            <intent-filter>
-70-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:43:13-45:29
-71                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
-71-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:44:17-85
-71-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:44:25-82
-72            </intent-filter>
-73            <intent-filter>
-73-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:46:13-48:29
-74                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
-74-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:47:17-88
-74-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:47:25-85
-75            </intent-filter>
-76            <intent-filter>
-76-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:49:13-51:29
-77                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
-77-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:50:17-95
-77-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:50:25-92
-78            </intent-filter>
-79        </receiver>
-80    </application>
-81
-82</manifest>
+61        <provider
+61-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:24:9-32:20
+62            android:name="androidx.startup.InitializationProvider"
+62-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:25:13-67
+63            android:authorities="com.ludotable.game.androidx-startup"
+63-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:26:13-68
+64            android:exported="false" >
+64-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:27:13-37
+65            <meta-data
+65-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:29:13-31:52
+66                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+66-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:30:17-75
+67                android:value="androidx.startup" />
+67-->[androidx.emoji2:emoji2:1.3.0] C:\Users\dasam\.gradle\caches\8.13\transforms\4b8319eebb163e4cbc989158ce763246\transformed\emoji2-1.3.0\AndroidManifest.xml:31:17-49
+68            <meta-data
+68-->[androidx.lifecycle:lifecycle-process:2.6.2] C:\Users\dasam\.gradle\caches\8.13\transforms\f92d59e1c02e9e565fcdb94fc88d3ec3\transformed\lifecycle-process-2.6.2\AndroidManifest.xml:29:13-31:52
+69                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+69-->[androidx.lifecycle:lifecycle-process:2.6.2] C:\Users\dasam\.gradle\caches\8.13\transforms\f92d59e1c02e9e565fcdb94fc88d3ec3\transformed\lifecycle-process-2.6.2\AndroidManifest.xml:30:17-78
+70                android:value="androidx.startup" />
+70-->[androidx.lifecycle:lifecycle-process:2.6.2] C:\Users\dasam\.gradle\caches\8.13\transforms\f92d59e1c02e9e565fcdb94fc88d3ec3\transformed\lifecycle-process-2.6.2\AndroidManifest.xml:31:17-49
+71            <meta-data
+71-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:29:13-31:52
+72                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+72-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:30:17-85
+73                android:value="androidx.startup" />
+73-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:31:17-49
+74        </provider>
+75
+76        <receiver
+76-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:34:9-52:20
+77            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+77-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:35:13-76
+78            android:directBootAware="false"
+78-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:36:13-44
+79            android:enabled="true"
+79-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:37:13-35
+80            android:exported="true"
+80-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:38:13-36
+81            android:permission="android.permission.DUMP" >
+81-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:39:13-57
+82            <intent-filter>
+82-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:40:13-42:29
+83                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
+83-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:41:17-91
+83-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:41:25-88
+84            </intent-filter>
+85            <intent-filter>
+85-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:43:13-45:29
+86                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
+86-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:44:17-85
+86-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:44:25-82
+87            </intent-filter>
+88            <intent-filter>
+88-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:46:13-48:29
+89                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
+89-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:47:17-88
+89-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:47:25-85
+90            </intent-filter>
+91            <intent-filter>
+91-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:49:13-51:29
+92                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
+92-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:50:17-95
+92-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\dasam\.gradle\caches\8.13\transforms\ca2441d64439308e443ecc58afcc7c99\transformed\profileinstaller-1.3.1\AndroidManifest.xml:50:25-92
+93            </intent-filter>
+94        </receiver>
+95    </application>
+96
+97</manifest>

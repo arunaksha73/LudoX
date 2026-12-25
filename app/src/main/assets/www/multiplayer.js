@@ -3,26 +3,95 @@
 
   const S = window.LudoStorage;
 
-  const hasMpBridge = () =>
+  const hasSocketBridge = () =>
     typeof window.AndroidBridge === 'object' &&
     window.AndroidBridge !== null &&
     typeof window.AndroidBridge.mpCreateRoom === 'function';
 
-  let localUid = '';
+  // Session storage keys used ONLY in browser WebSocket fallback mode (outside Android APK).
+  // Using sessionStorage lets two tabs on http://localhost:8000 join as distinct real players
+  // while still preserving playerId/reconnectToken across refreshes within the same tab.
+  const LS_PID = 'ludo_ws_player_id';
+  const LS_TOK = 'ludo_ws_reconnect_token';
+  const LS_ROOM = 'ludo_ws_active_room';
+
   let connected = false;
+  let networkOnline = true;
+  let connState = 'idle'; // idle | connecting | connected | error | no-net
+  let connError = '';
   let serverTimeOffsetMs = 0;
-  let activeRoomCode = '';
-  let handlers = {
-    onRoomUpdate: null,
-    onRoomError: null,
-    onConnectionChange: null
+  let pendingActions = {}; // action -> [{ resolve, reject }]
+  let listeners = {
+    onConnectionChange: null,
+    onEvent: null,
+    onDeepLink: null
   };
-  let pendingActions = {}; // actionName -> [{ resolve, reject }]
+
+  // Browser Socket.IO v4 WebSocket fallback state (never used inside Android APK)
+  let ws = null;
+  let wsAuthenticated = false;
+  let wsAckSeq = 0;
+  let wsAckMap = {};
+  let wsPendingEmits = [];
+  let wsConnectTimer = null;
+  let wsLatestName = 'Player';
+  let wsLatestAvatar = 'crown';
+
+  function makeActionId(prefix) {
+    return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+  }
+
+  function safeLsGet(key) {
+    try { return window.sessionStorage.getItem(key) || ''; } catch (_) { return ''; }
+  }
+  function safeLsSet(key, val) {
+    try {
+      if (val) window.sessionStorage.setItem(key, String(val));
+      else window.sessionStorage.removeItem(key);
+    } catch (_) {}
+  }
+
+  function getBrowserServerUrl() {
+    try {
+      const params = new URLSearchParams(window.location.search || '');
+      const override = (params.get('server') || '').trim();
+      if (/^https?:\/\/[^/\s]+/i.test(override)) {
+        return override.replace(/\/+$/, '');
+      }
+      const host = (window.location.hostname || '').toLowerCase();
+      const isPrivateLan =
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        /^10\.\d+\.\d+\.\d+$/.test(host) ||
+        /^192\.168\.\d+\.\d+$/.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host);
+      if (window.location.protocol === 'http:' && isPrivateLan) {
+        return `http://${host}:3000`;
+      }
+    } catch (_) {}
+    return 'https://play.ludox.app';
+  }
+
+  function toWsUrl(httpUrl) {
+    const clean = String(httpUrl || '').replace(/\/+$/, '');
+    const wsBase = clean.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://');
+    return `${wsBase}/socket.io/?EIO=4&transport=websocket`;
+  }
 
   function enqueue(action) {
     return new Promise((resolve, reject) => {
       if (!pendingActions[action]) pendingActions[action] = [];
-      pendingActions[action].push({ resolve, reject });
+      const timer = window.setTimeout(() => {
+        const q = pendingActions[action];
+        if (!q) return;
+        const idx = q.findIndex((it) => it.resolve === resolve);
+        if (idx >= 0) q.splice(idx, 1);
+        reject(new Error('Request timed out. Check your connection.'));
+      }, 15000);
+      pendingActions[action].push({
+        resolve: (v) => { window.clearTimeout(timer); resolve(v); },
+        reject: (e) => { window.clearTimeout(timer); reject(e); }
+      });
     });
   }
 
@@ -32,46 +101,425 @@
     const item = queue.shift();
     let parsed = {};
     try {
-      parsed = rawJson ? JSON.parse(rawJson) : {};
+      parsed = typeof rawJson === 'string' ? JSON.parse(rawJson || '{}') : (rawJson || {});
     } catch (_) {
       parsed = {};
     }
-    if (ok) {
+    if (ok && parsed.ok !== false) {
       item.resolve(parsed);
     } else {
-      item.reject(new Error(parsed.error || 'Online action failed.'));
+      item.reject(new Error(parsed.error || 'Online request failed.'));
     }
   }
 
-  function isAvailable() {
-    return hasMpBridge();
-  }
-
-  function isConfigured() {
-    if (!hasMpBridge()) return false;
-    try {
-      return !!window.AndroidBridge.isFirebaseConfigured();
-    } catch (_) {
-      return false;
+  function emitLocalEvent(eventName, data) {
+    if (eventName === 'connecting') {
+      connState = 'connecting';
+      connError = '';
+    } else if (eventName === 'auth:ready') {
+      connState = 'connected';
+      connError = '';
+      connected = true;
+    } else if (eventName === 'connect_error' || eventName === 'auth:error') {
+      connState = networkOnline ? 'error' : 'no-net';
+      connError = (data && data.error) ? String(data.error) : 'Unable to connect to LudoX server.';
+      connected = false;
+    } else if (eventName === 'network') {
+      networkOnline = data.online !== false;
+      if (!networkOnline) {
+        connState = 'no-net';
+        connError = 'No internet connection.';
+        connected = false;
+      }
+      if (typeof listeners.onConnectionChange === 'function') {
+        listeners.onConnectionChange(connected, networkOnline);
+      }
+      return;
+    }
+    if (data && data.serverTime) syncServerTime(data.serverTime);
+    if (typeof listeners.onEvent === 'function') {
+      listeners.onEvent(eventName, data || {});
     }
   }
 
-  function getLocalPlayerId() {
-    if (localUid) return localUid;
-    if (hasMpBridge() && typeof window.AndroidBridge.getMultiplayerUid === 'function') {
+  // ---------- Browser Socket.IO v4 WebSocket Fallback ----------
+  function wsClearTimers() {
+    if (wsConnectTimer !== null) {
+      window.clearTimeout(wsConnectTimer);
+      wsConnectTimer = null;
+    }
+  }
+
+  function wsFailPending(msg) {
+    Object.keys(wsAckMap).forEach((k) => {
+      const entry = wsAckMap[k];
+      if (entry && entry.timer) window.clearTimeout(entry.timer);
+      if (entry && entry.cb) entry.cb({ ok: false, error: msg });
+      delete wsAckMap[k];
+    });
+    const queued = wsPendingEmits.splice(0);
+    queued.forEach((item) => {
+      settle(item.actionKey, false, { ok: false, error: msg });
+    });
+  }
+
+  function wsSendPacket(str) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(str);
+    }
+  }
+
+  function wsEmitRaw(event, payload, cb) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      if (cb) cb({ ok: false, error: 'Not connected to LudoX server.' });
+      return;
+    }
+    const id = ++wsAckSeq;
+    const timer = window.setTimeout(() => {
+      if (!wsAckMap[id]) return;
+      delete wsAckMap[id];
+      if (cb) cb({ ok: false, error: 'Request timed out. Server did not respond.' });
+    }, 12000);
+    wsAckMap[id] = { cb, timer };
+    wsSendPacket(`42${id}${JSON.stringify([event, payload || {}])}`);
+  }
+
+  function wsFlushPending() {
+    const queued = wsPendingEmits.splice(0);
+    queued.forEach((item) => {
+      if (item.timer) window.clearTimeout(item.timer);
+      wsSendActionNow(item);
+    });
+  }
+
+  function wsSendActionNow(item) {
+    wsEmitRaw(item.event, item.payload, (res) => {
+      const ok = !!(res && res.ok !== false);
+      if (ok && item.onSuccess) item.onSuccess(res);
+      settle(item.actionKey, ok, res || { ok: false, error: 'No response from server.' });
+    });
+  }
+
+  function wsQueueOrEmit(event, actionKey, payload, onSuccess) {
+    if (!navigator.onLine) {
+      settle(actionKey, false, { ok: false, error: 'No internet connection.' });
+      return;
+    }
+    const item = { event, actionKey, payload, onSuccess, timer: null };
+    if (ws && ws.readyState === WebSocket.OPEN && wsAuthenticated) {
+      wsSendActionNow(item);
+      return;
+    }
+    item.timer = window.setTimeout(() => {
+      const idx = wsPendingEmits.indexOf(item);
+      if (idx >= 0) wsPendingEmits.splice(idx, 1);
+      settle(actionKey, false, {
+        ok: false,
+        error: connError || `Unable to reach LudoX server (${getServerUrl()}).`
+      });
+    }, 10000);
+    wsPendingEmits.push(item);
+    wsConnect(wsLatestName, wsLatestAvatar, false);
+  }
+
+  function wsAuthenticate() {
+    const payload = {
+      name: wsLatestName || 'Player',
+      avatar: wsLatestAvatar || 'crown'
+    };
+    const pid = safeLsGet(LS_PID);
+    const tok = safeLsGet(LS_TOK);
+    if (pid && tok) {
+      payload.playerId = pid;
+      payload.reconnectToken = tok;
+    }
+    wsEmitRaw('session:auth', payload, (res) => {
+      wsClearTimers();
+      if (res && res.ok) {
+        if (res.playerId) safeLsSet(LS_PID, res.playerId);
+        if (res.reconnectToken) safeLsSet(LS_TOK, res.reconnectToken);
+        if (res.activeRoomCode) safeLsSet(LS_ROOM, res.activeRoomCode);
+        else safeLsSet(LS_ROOM, '');
+        wsAuthenticated = true;
+        connected = true;
+        connState = 'connected';
+        connError = '';
+        if (typeof listeners.onConnectionChange === 'function') {
+          listeners.onConnectionChange(true, networkOnline);
+        }
+        emitLocalEvent('auth:ready', res);
+        wsFlushPending();
+        if (res.activeRoomCode) {
+          reconnectRoom(res.activeRoomCode).catch(() => {});
+        }
+      } else {
+        const msg = (res && res.error) ? res.error : 'Session authentication failed.';
+        wsAuthenticated = false;
+        connected = false;
+        connState = 'error';
+        connError = msg;
+        wsFailPending(msg);
+        emitLocalEvent('auth:error', { ok: false, error: msg });
+      }
+    });
+  }
+
+  function wsHandleMessage(raw) {
+    if (typeof raw !== 'string' || !raw) return;
+    if (raw === '2') {
+      wsSendPacket('3');
+      return;
+    }
+    if (raw.charAt(0) === '0') {
+      wsSendPacket('40');
+      return;
+    }
+    if (raw.startsWith('40')) {
+      wsAuthenticate();
+      return;
+    }
+    if (raw.startsWith('43')) {
+      const m = /^43(\d+)([\s\S]*)$/.exec(raw);
+      if (!m) return;
+      const id = Number(m[1]);
+      const entry = wsAckMap[id];
+      if (!entry) return;
+      delete wsAckMap[id];
+      if (entry.timer) window.clearTimeout(entry.timer);
+      let payload = {};
       try {
-        localUid = window.AndroidBridge.getMultiplayerUid() || '';
+        const arr = JSON.parse(m[2] || '[]');
+        payload = Array.isArray(arr) ? (arr[0] || {}) : arr;
+      } catch (_) {
+        payload = { ok: false, error: 'Malformed server response.' };
+      }
+      if (entry.cb) entry.cb(payload);
+      return;
+    }
+    if (raw.startsWith('42')) {
+      try {
+        const jsonPart = raw.slice(2).replace(/^\d+/, '');
+        const arr = JSON.parse(jsonPart);
+        if (!Array.isArray(arr) || arr.length === 0) return;
+        const eventName = String(arr[0]);
+        const data = arr[1] || {};
+        if (eventName === 'room:expired' || eventName === 'game:finished') {
+          safeLsSet(LS_ROOM, '');
+        }
+        if (eventName === 'matchmaking:matched' && data.room && data.room.roomCode) {
+          safeLsSet(LS_ROOM, data.room.roomCode);
+        }
+        emitLocalEvent(eventName, data);
       } catch (_) {}
     }
-    return localUid;
+  }
+
+  function wsConnect(name, avatar, forceRetry) {
+    if (name && String(name).trim()) wsLatestName = String(name).trim().slice(0, 16);
+    if (avatar && String(avatar).trim()) wsLatestAvatar = String(avatar).trim();
+
+    networkOnline = navigator.onLine !== false;
+    if (!networkOnline) {
+      connState = 'no-net';
+      connError = 'No internet connection.';
+      emitLocalEvent('network', { online: false });
+      return;
+    }
+
+    if (typeof WebSocket !== 'function') {
+      connState = 'error';
+      connError = 'WebSocket is not supported in this browser.';
+      emitLocalEvent('connect_error', { ok: false, error: connError });
+      return;
+    }
+
+    if (ws && !forceRetry) {
+      if (ws.readyState === WebSocket.OPEN && wsAuthenticated) {
+        if (typeof listeners.onConnectionChange === 'function') {
+          listeners.onConnectionChange(true, true);
+        }
+        return;
+      }
+      if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) {
+        return;
+      }
+    }
+
+    if (ws) {
+      try { ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null; ws.close(); } catch (_) {}
+      ws = null;
+    }
+
+    wsClearTimers();
+    wsAuthenticated = false;
+    connected = false;
+    const serverUrl = getBrowserServerUrl();
+    connState = 'connecting';
+    connError = '';
+    emitLocalEvent('connecting', { serverUrl });
+
+    let failed = false;
+    const handleFailure = (msg) => {
+      if (failed) return;
+      failed = true;
+      wsClearTimers();
+      wsAuthenticated = false;
+      connected = false;
+      connState = navigator.onLine === false ? 'no-net' : 'error';
+      connError = msg;
+      wsFailPending(msg);
+      if (typeof listeners.onConnectionChange === 'function') {
+        listeners.onConnectionChange(false, navigator.onLine !== false);
+      }
+      emitLocalEvent('connect_error', { ok: false, error: msg });
+    };
+
+    try {
+      ws = new WebSocket(toWsUrl(serverUrl));
+    } catch (_) {
+      handleFailure(`Unable to connect to LudoX server (${serverUrl}).`);
+      return;
+    }
+
+    wsConnectTimer = window.setTimeout(() => {
+      if (!wsAuthenticated) {
+        try { if (ws) ws.close(); } catch (_) {}
+        handleFailure(`Timed out connecting to LudoX server (${serverUrl}).`);
+      }
+    }, 8000);
+
+    ws.onmessage = (evt) => wsHandleMessage(evt.data);
+    ws.onerror = () => {
+      handleFailure(`Unable to reach LudoX server (${serverUrl}). Make sure the backend is running or deployed.`);
+    };
+    ws.onclose = () => {
+      if (!wsAuthenticated && !failed) {
+        handleFailure(`Connection closed by LudoX server (${serverUrl}).`);
+      } else if (wsAuthenticated) {
+        wsAuthenticated = false;
+        connected = false;
+        connState = navigator.onLine === false ? 'no-net' : 'error';
+        connError = 'Disconnected from LudoX server.';
+        if (typeof listeners.onConnectionChange === 'function') {
+          listeners.onConnectionChange(false, navigator.onLine !== false);
+        }
+      }
+    };
+  }
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('online', () => {
+      if (!hasSocketBridge()) {
+        networkOnline = true;
+        emitLocalEvent('network', { online: true });
+      }
+    });
+    window.addEventListener('offline', () => {
+      if (!hasSocketBridge()) {
+        networkOnline = false;
+        emitLocalEvent('network', { online: false });
+      }
+    });
+  }
+
+  // ---------- Public API (Native Bridge on APK, WebSocket v4 in Browser) ----------
+  function isAvailable() {
+    return hasSocketBridge() || typeof WebSocket === 'function';
+  }
+
+  function getTransport() {
+    return hasSocketBridge() ? 'native-bridge' : 'browser-ws';
+  }
+
+  function getServerUrl() {
+    if (hasSocketBridge() && typeof window.AndroidBridge.mpGetServerUrl === 'function') {
+      return window.AndroidBridge.mpGetServerUrl() || 'https://play.ludox.app';
+    }
+    return getBrowserServerUrl();
+  }
+
+  function getConnectionState() {
+    if (hasSocketBridge()) {
+      try {
+        if (!window.AndroidBridge.mpIsNetworkAvailable()) return 'no-net';
+        if (connected || window.AndroidBridge.mpIsConnected()) return 'connected';
+        if (typeof window.AndroidBridge.mpGetConnectionState === 'function') {
+          const st = window.AndroidBridge.mpGetConnectionState();
+          if (st) return st;
+        }
+      } catch (_) {}
+      return connState;
+    }
+    if (navigator.onLine === false) return 'no-net';
+    return connState;
+  }
+
+  function getConnectionError() {
+    if (hasSocketBridge() && typeof window.AndroidBridge.mpGetConnectionError === 'function') {
+      try {
+        return window.AndroidBridge.mpGetConnectionError() || connError;
+      } catch (_) {}
+    }
+    return connError;
+  }
+
+  function isConnected() {
+    if (!hasSocketBridge()) return connected && wsAuthenticated;
+    try {
+      return connected || !!window.AndroidBridge.mpIsConnected();
+    } catch (_) {
+      return connected;
+    }
+  }
+
+  function isNetworkAvailable() {
+    if (!hasSocketBridge()) return navigator.onLine !== false;
+    try {
+      return !!window.AndroidBridge.mpIsNetworkAvailable();
+    } catch (_) {
+      return networkOnline;
+    }
+  }
+
+  function getPlayerId() {
+    if (!hasSocketBridge()) return safeLsGet(LS_PID);
+    try {
+      return window.AndroidBridge.mpGetPlayerId() || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function getActiveRoomCode() {
+    if (!hasSocketBridge()) return safeLsGet(LS_ROOM);
+    try {
+      return window.AndroidBridge.mpGetActiveRoomCode() || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function getInviteBaseUrl() {
+    if (hasSocketBridge() && typeof window.AndroidBridge.mpGetInviteBaseUrl === 'function') {
+      return window.AndroidBridge.mpGetInviteBaseUrl() || 'https://play.ludox.app';
+    }
+    return getBrowserServerUrl();
+  }
+
+  function buildInviteUrl(roomCode) {
+    const code = String(roomCode || '').trim();
+    return `${getInviteBaseUrl().replace(/\/+$/, '')}/join/${code}`;
   }
 
   function getServerNow() {
     return Date.now() + serverTimeOffsetMs;
   }
 
-  function isConnected() {
-    return connected;
+  function syncServerTime(serverTime) {
+    const n = Number(serverTime);
+    if (Number.isFinite(n) && n > 0) {
+      serverTimeOffsetMs = n - Date.now();
+    }
   }
 
   function getLocalName() {
@@ -87,196 +535,287 @@
     return clean;
   }
 
-  function getActiveRoomCode() {
-    return activeRoomCode || S.getOnlineRoom();
-  }
-
-  function clearActiveRoomCode() {
-    activeRoomCode = '';
-    S.clearOnlineRoom();
-  }
-
-  function requireBridge(action) {
-    if (!hasMpBridge()) {
-      return Promise.reject(new Error('Online Multiplayer runs inside the Android APK. Build & install the APK to play online.'));
+  function connect(name, avatar, forceRetry) {
+    const cleanName = String(name || getLocalName() || 'Player').trim().slice(0, 16);
+    const cleanAvatar = String(avatar || 'crown');
+    if (hasSocketBridge()) {
+      if (forceRetry && typeof window.AndroidBridge.mpRetryConnect === 'function') {
+        window.AndroidBridge.mpRetryConnect(cleanName, cleanAvatar);
+      } else {
+        window.AndroidBridge.mpConnect(cleanName, cleanAvatar);
+      }
+      return;
     }
-    if (!isConfigured()) {
-      return Promise.reject(new Error('Firebase is not configured yet. Add your project keys in FirebaseConfig.java.'));
-    }
-    return null;
+    wsConnect(cleanName, cleanAvatar, !!forceRetry);
   }
 
-  function createRoom(playerName, settings) {
-    const err = requireBridge('create');
-    if (err) return err;
-    const cleanName = saveLocalName(playerName || getLocalName() || 'Player') || 'Player';
+  function createRoom(name, avatar, maxPlayers, rules) {
+    const cleanName = saveLocalName(name || getLocalName() || 'Player') || 'Player';
     const promise = enqueue('create');
-    window.AndroidBridge.mpCreateRoom(cleanName, JSON.stringify(settings || {}));
-    return promise.then((res) => {
-      activeRoomCode = res.roomCode || '';
-      if (res.uid) localUid = res.uid;
-      if (activeRoomCode) S.saveOnlineRoom(activeRoomCode);
-      return res;
-    });
+    if (hasSocketBridge()) {
+      window.AndroidBridge.mpCreateRoom(
+        cleanName,
+        String(avatar || 'crown'),
+        Number(maxPlayers) || 4,
+        JSON.stringify(rules || {})
+      );
+    } else {
+      wsQueueOrEmit(
+        'room:create',
+        'create',
+        { name: cleanName, avatar: String(avatar || 'crown'), maxPlayers: Number(maxPlayers) || 4, rules: rules || {} },
+        (res) => { if (res && res.roomCode) safeLsSet(LS_ROOM, res.roomCode); }
+      );
+    }
+    return promise;
   }
 
-  function joinRoom(roomCode, playerName) {
-    const err = requireBridge('join');
-    if (err) return err;
-    const cleanCode = String(roomCode || '').trim().toUpperCase();
-    if (!/^[A-Z0-9]{6}$/.test(cleanCode)) {
-      return Promise.reject(new Error('Enter a valid 6-character room code.'));
+  function joinRoom(roomCode, name, avatar) {
+    const cleanCode = String(roomCode || '').trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      return Promise.reject(new Error('Enter a valid 6-digit room code.'));
     }
-    const cleanName = saveLocalName(playerName || getLocalName() || 'Player') || 'Player';
+    const cleanName = saveLocalName(name || getLocalName() || 'Player') || 'Player';
     const promise = enqueue('join');
-    window.AndroidBridge.mpJoinRoom(cleanCode, cleanName);
-    return promise.then((res) => {
-      activeRoomCode = res.roomCode || cleanCode;
-      if (res.uid) localUid = res.uid;
-      if (activeRoomCode) S.saveOnlineRoom(activeRoomCode);
-      return res;
-    });
+    if (hasSocketBridge()) {
+      window.AndroidBridge.mpJoinRoom(cleanCode, cleanName, String(avatar || 'crown'));
+    } else {
+      wsQueueOrEmit(
+        'room:join',
+        'join',
+        { roomCode: cleanCode, name: cleanName, avatar: String(avatar || 'crown') },
+        (res) => { if (res && res.room && res.room.roomCode) safeLsSet(LS_ROOM, res.room.roomCode); }
+      );
+    }
+    return promise;
   }
 
-  function leaveRoom(roomCode) {
-    const code = String(roomCode || activeRoomCode || S.getOnlineRoom() || '').trim().toUpperCase();
-    activeRoomCode = '';
-    S.clearOnlineRoom();
-    if (!hasMpBridge()) {
-      return Promise.resolve({});
+  function reconnectRoom(roomCode) {
+    const code = String(roomCode || '').trim();
+    const promise = enqueue('reconnect');
+    if (hasSocketBridge()) {
+      window.AndroidBridge.mpReconnectRoom(code);
+    } else {
+      const pid = safeLsGet(LS_PID);
+      const tok = safeLsGet(LS_TOK);
+      if (!pid || !tok) {
+        settle('reconnect', false, { ok: false, error: 'No saved session found.' });
+      } else {
+        wsQueueOrEmit(
+          'room:reconnect',
+          'reconnect',
+          { roomCode: code, playerId: pid, reconnectToken: tok },
+          (res) => { if (!res || !res.ok) safeLsSet(LS_ROOM, ''); }
+        );
+      }
     }
+    return promise;
+  }
+
+  function setReady(ready) {
+    const promise = enqueue('ready');
+    if (hasSocketBridge()) {
+      window.AndroidBridge.mpSetReady(!!ready);
+    } else {
+      wsQueueOrEmit('room:ready', 'ready', { ready: !!ready });
+    }
+    return promise;
+  }
+
+  function leaveRoom() {
     const promise = enqueue('leave');
-    window.AndroidBridge.mpLeaveRoom(code);
-    return promise.catch(() => ({}));
+    if (hasSocketBridge()) {
+      window.AndroidBridge.mpLeaveRoom();
+    } else {
+      safeLsSet(LS_ROOM, '');
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        wsEmitRaw('room:leave', {}, (res) => settle('leave', true, res || { ok: true }));
+      } else {
+        settle('leave', true, { ok: true });
+      }
+    }
+    return promise.catch(() => ({ ok: true }));
   }
 
-  function startGame(roomCode) {
-    const err = requireBridge('start');
-    if (err) return err;
-    const code = String(roomCode || activeRoomCode || '').trim().toUpperCase();
+  function startGame() {
     const promise = enqueue('start');
-    window.AndroidBridge.mpStartGame(code);
+    if (hasSocketBridge()) {
+      window.AndroidBridge.mpStartGame();
+    } else {
+      wsQueueOrEmit('room:start', 'start', {});
+    }
     return promise;
   }
 
-  function subscribeToRoom(roomCode, nextHandlers) {
-    if (nextHandlers && typeof nextHandlers === 'object') {
-      handlers = Object.assign({}, handlers, nextHandlers);
+  function rollDice() {
+    const id = makeActionId('roll');
+    const promise = enqueue('roll');
+    if (hasSocketBridge()) {
+      window.AndroidBridge.mpRollDice(id);
+    } else {
+      wsQueueOrEmit('game:roll', 'roll', { actionId: id });
     }
-    if (!hasMpBridge()) return;
-    const code = String(roomCode || activeRoomCode || '').trim().toUpperCase();
-    if (!/^[A-Z0-9]{6}$/.test(code)) return;
-    activeRoomCode = code;
-    S.saveOnlineRoom(code);
-    window.AndroidBridge.mpSubscribeRoom(code);
-  }
-
-  function setHandlers(nextHandlers) {
-    if (nextHandlers && typeof nextHandlers === 'object') {
-      handlers = Object.assign({}, handlers, nextHandlers);
-    }
-  }
-
-  function unsubscribe() {
-    if (hasMpBridge() && typeof window.AndroidBridge.mpUnsubscribeRoom === 'function') {
-      window.AndroidBridge.mpUnsubscribeRoom();
-    }
-  }
-
-  function submitTurn(roomCode, expectedTurnNumber, expectedPhase, patch) {
-    const err = requireBridge('turn');
-    if (err) return err;
-    const code = String(roomCode || activeRoomCode || '').trim().toUpperCase();
-    const promise = enqueue('turn');
-    window.AndroidBridge.mpSubmitTurn(
-      code,
-      Number(expectedTurnNumber) || 1,
-      String(expectedPhase || 'ROLLING'),
-      JSON.stringify(patch || {})
-    );
     return promise;
   }
 
-  function copyRoomCode(roomCode) {
-    const code = String(roomCode || activeRoomCode || '').trim().toUpperCase();
-    if (!code) return Promise.resolve(false);
+  function movePawn(pawnIdx) {
+    const id = makeActionId('move');
+    const promise = enqueue('move');
+    if (hasSocketBridge()) {
+      window.AndroidBridge.mpMovePawn(Number(pawnIdx), id);
+    } else {
+      wsQueueOrEmit('game:move', 'move', { pawnIdx: Number(pawnIdx), actionId: id });
+    }
+    return promise;
+  }
+
+  function joinMatchmaking(name, avatar, targetPlayers, rules) {
+    const cleanName = saveLocalName(name || getLocalName() || 'Player') || 'Player';
+    const promise = enqueue('mm_join');
+    if (hasSocketBridge()) {
+      window.AndroidBridge.mpJoinMatchmaking(
+        cleanName,
+        String(avatar || 'crown'),
+        Number(targetPlayers) || 2,
+        JSON.stringify(rules || {})
+      );
+    } else {
+      wsQueueOrEmit(
+        'matchmaking:join',
+        'mm_join',
+        { name: cleanName, avatar: String(avatar || 'crown'), targetPlayers: Number(targetPlayers) || 2, rules: rules || {} },
+        (res) => { if (res && res.status === 'matched' && res.room && res.room.roomCode) safeLsSet(LS_ROOM, res.room.roomCode); }
+      );
+    }
+    return promise;
+  }
+
+  function cancelMatchmaking() {
+    const promise = enqueue('mm_cancel');
+    if (hasSocketBridge()) {
+      window.AndroidBridge.mpCancelMatchmaking();
+    } else if (ws && ws.readyState === WebSocket.OPEN) {
+      wsEmitRaw('matchmaking:cancel', {}, () => settle('mm_cancel', true, { ok: true }));
+    } else {
+      settle('mm_cancel', true, { ok: true });
+    }
+    return promise.catch(() => ({ ok: true }));
+  }
+
+  function consumePendingInvite() {
+    if (!hasSocketBridge() || typeof window.AndroidBridge.mpConsumePendingInvite !== 'function') {
+      return '';
+    }
     try {
-      if (hasMpBridge() && typeof window.AndroidBridge.copyToClipboard === 'function') {
-        window.AndroidBridge.copyToClipboard(code);
+      return window.AndroidBridge.mpConsumePendingInvite() || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function shareInvite(roomCode, inviteUrl) {
+    const code = String(roomCode || '').trim();
+    const url = inviteUrl || buildInviteUrl(code);
+    if (hasSocketBridge() && typeof window.AndroidBridge.mpShareInvite === 'function') {
+      window.AndroidBridge.mpShareInvite(code, url);
+      return Promise.resolve(true);
+    }
+    const msg = `\uD83C\uDFB2 Join my LudoX game! Let's play Ludo together.\n\nRoom Code: ${code}\n\nTap here to join: ${url}`;
+    if (navigator.share) {
+      return navigator.share({ title: 'Join my LudoX game!', text: msg }).then(() => true).catch(() => false);
+    }
+    return copyText(msg);
+  }
+
+  function copyText(text) {
+    if (!text) return Promise.resolve(false);
+    try {
+      if (hasSocketBridge() && typeof window.AndroidBridge.copyToClipboard === 'function') {
+        window.AndroidBridge.copyToClipboard(text);
         return Promise.resolve(true);
       }
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        return navigator.clipboard.writeText(code).then(() => true).catch(() => false);
+        return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
       }
     } catch (_) {}
     return Promise.resolve(false);
   }
 
-  // ---------- Native Bridge Callbacks ----------
-  function _onAuthReady(uid) {
-    if (uid) localUid = String(uid);
+  function setHandlers(next) {
+    if (next && typeof next === 'object') {
+      listeners = Object.assign({}, listeners, next);
+    }
   }
 
+  // ---------- Native Bridge Callbacks ----------
   function _onConnectionChange(isConn) {
     connected = !!isConn;
-    if (typeof handlers.onConnectionChange === 'function') {
-      handlers.onConnectionChange(connected);
+    if (connected) {
+      connState = 'connected';
+      connError = '';
+    } else if (!networkOnline) {
+      connState = 'no-net';
+    }
+    if (typeof listeners.onConnectionChange === 'function') {
+      listeners.onConnectionChange(connected, networkOnline);
     }
   }
 
-  function _onServerTimeOffset(offsetMs) {
-    const n = Number(offsetMs);
-    if (Number.isFinite(n)) serverTimeOffsetMs = n;
-  }
-
-  function _onRoomUpdate(rawJson) {
-    let room = null;
-    if (rawJson) {
-      try {
-        room = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
-      } catch (_) {
-        room = null;
-      }
+  function _onEvent(eventName, rawJson) {
+    let data = {};
+    try {
+      data = rawJson ? JSON.parse(rawJson) : {};
+    } catch (_) {
+      data = {};
     }
-    if (typeof handlers.onRoomUpdate === 'function') {
-      handlers.onRoomUpdate(room);
-    }
-  }
-
-  function _onRoomError(scope, message) {
-    if (typeof handlers.onRoomError === 'function') {
-      handlers.onRoomError(scope, message);
-    }
+    emitLocalEvent(eventName, data);
   }
 
   function _onActionResult(action, ok, rawJson) {
     settle(action, !!ok, rawJson);
   }
 
+  function _onDeepLink(roomCode) {
+    if (typeof listeners.onDeepLink === 'function' && /^\d{6}$/.test(String(roomCode || ''))) {
+      listeners.onDeepLink(String(roomCode));
+    }
+  }
+
   window.LudoMultiplayer = {
     isAvailable,
-    isConfigured,
+    getTransport,
+    getServerUrl,
+    getConnectionState,
+    getConnectionError,
     isConnected,
-    getLocalPlayerId,
+    isNetworkAvailable,
+    getPlayerId,
+    getActiveRoomCode,
+    getInviteBaseUrl,
+    buildInviteUrl,
     getServerNow,
+    syncServerTime,
     getLocalName,
     saveLocalName,
-    getActiveRoomCode,
-    clearActiveRoomCode,
-    setHandlers,
+    connect,
     createRoom,
     joinRoom,
+    reconnectRoom,
+    setReady,
     leaveRoom,
     startGame,
-    subscribeToRoom,
-    unsubscribe,
-    submitTurn,
-    copyRoomCode,
-    _onAuthReady,
+    rollDice,
+    movePawn,
+    joinMatchmaking,
+    cancelMatchmaking,
+    consumePendingInvite,
+    shareInvite,
+    copyRoomCode: (code) => copyText(String(code || '').trim()),
+    copyInviteLink: (url) => copyText(String(url || '').trim()),
+    setHandlers,
     _onConnectionChange,
-    _onServerTimeOffset,
-    _onRoomUpdate,
-    _onRoomError,
-    _onActionResult
+    _onEvent,
+    _onActionResult,
+    _onDeepLink
   };
 })();

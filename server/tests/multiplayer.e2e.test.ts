@@ -1,0 +1,264 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+import { io as ioClient, type Socket } from 'socket.io-client';
+import { createLudoServer, type LudoServerInstance } from '../src/index.js';
+import type { PublicRoomView } from '../src/roomStore.js';
+
+interface TestClient {
+  socket: Socket;
+  playerId: string;
+  token: string;
+  emitAck: (event: string, payload?: unknown) => Promise<Record<string, unknown>>;
+}
+
+let srv: LudoServerInstance;
+let baseUrl = '';
+const rollQueue: number[] = [];
+
+function queueRolls(...vals: number[]): void {
+  rollQueue.push(...vals);
+}
+
+async function connectClient(
+  name: string,
+  auth?: { playerId?: string; reconnectToken?: string }
+): Promise<TestClient> {
+  const socket = ioClient(baseUrl, {
+    transports: ['websocket'],
+    reconnection: false,
+  });
+  await new Promise<void>((resolve, reject) => {
+    socket.once('connect', () => resolve());
+    socket.once('connect_error', reject);
+  });
+  const emitAck = (event: string, payload?: unknown) =>
+    new Promise<Record<string, unknown>>((resolve) => {
+      socket.emit(event, payload ?? {}, (res: Record<string, unknown>) => resolve(res));
+    });
+  const authRes = await emitAck('session:auth', {
+    name,
+    avatar: 'crown',
+    ...auth,
+  });
+  assert.equal(authRes.ok, true);
+  return {
+    socket,
+    playerId: String(authRes.playerId),
+    token: String(authRes.reconnectToken),
+    emitAck,
+  };
+}
+
+before(async () => {
+  srv = createLudoServer({
+    configOverrides: {
+      port: 0,
+      inviteBaseUrl: 'https://play.ludox.app',
+      publicBaseUrl: 'https://play.ludox.app',
+      apkDownloadUrl: 'https://github.com/arunaksha73/ludox/releases/latest',
+      androidSha256Fingerprints: ['AA:BB:CC:DD'],
+      disconnectGraceMs: 2500,
+      turnTimeoutMs: 5000,
+    },
+    rng: () => (rollQueue.length > 0 ? rollQueue.shift()! : 3),
+  });
+  await new Promise<void>((resolve) => srv.httpServer.listen(0, '127.0.0.1', resolve));
+  const addr = srv.httpServer.address() as AddressInfo;
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+});
+
+after(async () => {
+  await srv.close();
+});
+
+describe('LudoX HTTP endpoints & App Links', () => {
+  it('serves /health and /.well-known/assetlinks.json', async () => {
+    const h = await fetch(`${baseUrl}/health`).then((r) => r.json() as Promise<Record<string, unknown>>);
+    assert.equal(h.ok, true);
+
+    const al = (await fetch(`${baseUrl}/.well-known/assetlinks.json`).then((r) =>
+      r.json()
+    )) as Array<{ target: { package_name: string; sha256_cert_fingerprints: string[] } }>;
+    assert.equal(al[0].target.package_name, 'com.ludotable.game');
+    assert.deepEqual(al[0].target.sha256_cert_fingerprints, ['AA:BB:CC:DD']);
+  });
+
+  it('serves /join/:roomCode fallback HTML with APK download link and room validation', async () => {
+    const c1 = await connectClient('Alice');
+    const created = await c1.emitAck('room:create', { maxPlayers: 2 });
+    const code = String(created.roomCode);
+    assert.match(code, /^\d{6}$/);
+
+    const htmlRes = await fetch(`${baseUrl}/join/${code}`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.ok(html.includes(code));
+    assert.ok(html.includes('Download LudoX APK'));
+    assert.ok(html.includes('https://github.com/arunaksha73/ludox/releases/latest'));
+
+    const missing = await fetch(`${baseUrl}/api/rooms/999999`);
+    assert.equal(missing.status, 404);
+    c1.socket.disconnect();
+  });
+});
+
+describe('Rooms, Validation, Ready/Start & Authoritative Gameplay', () => {
+  it('supports 2P room lifecycle, anti-cheat rejection, capture, triple-6, and reconnect', async () => {
+    const p1 = await connectClient('Maya');
+    const p2 = await connectClient('Leo');
+
+    const created = await p1.emitAck('room:create', { maxPlayers: 2 });
+    assert.equal(created.ok, true);
+    const code = String(created.roomCode);
+    assert.equal(created.inviteUrl, `https://play.ludox.app/join/${code}`);
+
+    // Invalid code error
+    const badCode = await p2.emitAck('room:join', { roomCode: 'ABC' });
+    assert.equal(badCode.ok, false);
+
+    // Join valid room
+    const joined = await p2.emitAck('room:join', { roomCode: code });
+    assert.equal(joined.ok, true);
+
+    // Full room error
+    const p3 = await connectClient('Extra');
+    const fullErr = await p3.emitAck('room:join', { roomCode: code });
+    assert.equal(fullErr.ok, false);
+    assert.match(String(fullErr.error), /full/i);
+    p3.socket.disconnect();
+
+    // Non-host cannot start
+    const nonHostStart = await p2.emitAck('room:start');
+    assert.equal(nonHostStart.ok, false);
+
+    // Host cannot start until guest is Ready
+    const unreadyStart = await p1.emitAck('room:start');
+    assert.equal(unreadyStart.ok, false);
+
+    assert.equal((await p2.emitAck('room:ready', { ready: true })).ok, true);
+    const started = await p1.emitAck('room:start');
+    assert.equal(started.ok, true);
+
+    // Already-started room rejects new joiner
+    const p4 = await connectClient('Late');
+    const startedErr = await p4.emitAck('room:join', { roomCode: code });
+    assert.equal(startedErr.ok, false);
+    assert.match(String(startedErr.error), /started/i);
+    p4.socket.disconnect();
+
+    // Anti-cheat: wrong turn rejected
+    const wrongTurn = await p2.emitAck('game:roll', { actionId: 'wt-1', diceValue: 6 });
+    assert.equal(wrongTurn.ok, false);
+
+    // Anti-cheat: client cannot forge diceValue (server RNG forces 6!)
+    queueRolls(6);
+    const r1 = await p1.emitAck('game:roll', { actionId: 'roll-1', diceValue: 1 });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.roll, 6);
+
+    // Duplicate actionId is safely idempotent
+    const dup = await p1.emitAck('game:roll', { actionId: 'roll-1' });
+    assert.equal(dup.ok, true);
+    assert.equal(dup.duplicate, true);
+
+    // Invalid pawn index rejected
+    const badPawn = await p1.emitAck('game:move', { pawnIdx: 9, actionId: 'bad-p' });
+    assert.equal(badPawn.ok, false);
+
+    // Exit pawn 0 (bonus turn from 6)
+    const m1 = await p1.emitAck('game:move', { pawnIdx: 0, actionId: 'mv-1' });
+    assert.equal(m1.ok, true);
+
+    // Two more 6s -> triple-6 penalty forfeits turn to Leo!
+    queueRolls(6);
+    await p1.emitAck('game:roll', { actionId: 'r-6b' });
+    await p1.emitAck('game:move', { pawnIdx: 0, actionId: 'm-6b' });
+    queueRolls(6);
+    const forfeit = await p1.emitAck('game:roll', { actionId: 'r-6c' });
+    assert.equal(forfeit.ok, true);
+    assert.equal(forfeit.forfeited, true);
+
+    // Reconnect test: Leo drops socket, reconnects with persistent token (NOT socket.id)
+    p2.socket.disconnect();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Invalid token must be rejected
+    const p2Bad = await connectClient('Attacker');
+    const badReconn = await p2Bad.emitAck('room:reconnect', {
+      roomCode: code,
+      playerId: p2.playerId,
+      reconnectToken: '0'.repeat(64),
+    });
+    assert.equal(badReconn.ok, false);
+    p2Bad.socket.disconnect();
+
+    // Valid reconnect restores Leo seamlessly into the active match!
+    const p2Back = await connectClient('Leo', {
+      playerId: p2.playerId,
+      reconnectToken: p2.token,
+    });
+    const reconn = await p2Back.emitAck('room:reconnect', {
+      roomCode: code,
+      playerId: p2.playerId,
+      reconnectToken: p2.token,
+    });
+    assert.equal(reconn.ok, true);
+    const roomView = reconn.room as PublicRoomView;
+    assert.equal(roomView.currentTurn, p2.playerId);
+    assert.equal(roomView.players.find((p) => p.playerId === p2.playerId)?.connected, true);
+
+    // Now Leo rolls 6 and moves out!
+    queueRolls(6);
+    const rLeo = await p2Back.emitAck('game:roll', { actionId: 'leo-r1' });
+    assert.equal(rLeo.roll, 6);
+    const mLeo = await p2Back.emitAck('game:move', { pawnIdx: 0, actionId: 'leo-m1' });
+    assert.equal(mLeo.ok, true);
+
+    p1.socket.disconnect();
+    p2Back.socket.disconnect();
+  });
+
+  it('supports 3P and 4P rooms and Quick Matchmaking (real players only + cancel)', async () => {
+    // Cancel matchmaking test
+    const q1 = await connectClient('SoloWaiter');
+    const search = await q1.emitAck('matchmaking:join', { targetPlayers: 2 });
+    assert.equal(search.status, 'searching');
+    assert.equal(search.queueCount, 1);
+    await q1.emitAck('matchmaking:cancel');
+    assert.equal(srv.matchmaker.getQueueSize(2), 0);
+    q1.socket.disconnect();
+
+    // Real 2P Quick Matchmaking
+    const mA = await connectClient('Alice');
+    const mB = await connectClient('Bob');
+    const matchedPromise = new Promise<Record<string, unknown>>((resolve) => {
+      mA.socket.once('matchmaking:matched', resolve);
+    });
+    await mA.emitAck('matchmaking:join', { targetPlayers: 2 });
+    const bRes = await mB.emitAck('matchmaking:join', { targetPlayers: 2 });
+    assert.equal(bRes.status, 'matched');
+    const aMatched = await matchedPromise;
+    assert.equal((aMatched.room as PublicRoomView).status, 'playing');
+    mA.socket.disconnect();
+    mB.socket.disconnect();
+
+    // 4-player room creation & start
+    const c = await Promise.all([
+      connectClient('P1'),
+      connectClient('P2'),
+      connectClient('P3'),
+      connectClient('P4'),
+    ]);
+    const cr4 = await c[0].emitAck('room:create', { maxPlayers: 4 });
+    const code4 = String(cr4.roomCode);
+    for (let i = 1; i < 4; i++) {
+      assert.equal((await c[i].emitAck('room:join', { roomCode: code4 })).ok, true);
+      assert.equal((await c[i].emitAck('room:ready', { ready: true })).ok, true);
+    }
+    const start4 = await c[0].emitAck('room:start');
+    assert.equal(start4.ok, true);
+    assert.equal((start4.room as PublicRoomView).players.length, 4);
+    c.forEach((x) => x.socket.disconnect());
+  });
+});

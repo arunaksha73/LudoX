@@ -21,9 +21,9 @@ public class LudoAndroidBridge {
     private static final String PREFS_NAME = "ludo_table_prefs";
     private final MainActivity activity;
     private final SharedPreferences prefs;
-    private final FirebaseMultiplayerManager multiplayer;
+    private final SocketMultiplayerManager multiplayer;
 
-    public LudoAndroidBridge(MainActivity activity, FirebaseMultiplayerManager multiplayer) {
+    public LudoAndroidBridge(MainActivity activity, SocketMultiplayerManager multiplayer) {
         this.activity = activity;
         this.prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.multiplayer = multiplayer;
@@ -166,62 +166,133 @@ public class LudoAndroidBridge {
         activity.runOnUiThread(() -> {
             ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("Room Code", text));
+                cm.setPrimaryClip(ClipData.newPlainText("LudoX", text));
             }
         });
     }
 
     @JavascriptInterface
-    public boolean isFirebaseConfigured() {
-        return multiplayer != null && multiplayer.isConfigured();
+    public void mpShareInvite(String roomCode, String inviteUrl) {
+        if (roomCode == null || roomCode.trim().isEmpty()) return;
+        final String message = OnlineConfig.buildShareMessage(roomCode, inviteUrl);
+        activity.runOnUiThread(() -> {
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_SUBJECT, "Join my LudoX game!");
+                send.putExtra(Intent.EXTRA_TEXT, message);
+                Intent chooser = Intent.createChooser(send, "Invite friends via");
+                activity.startActivity(chooser);
+            } catch (Throwable t) {
+                Toast.makeText(activity, "Unable to open share sheet.", Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     @JavascriptInterface
-    public String getMultiplayerUid() {
-        String uid = multiplayer != null ? multiplayer.getCurrentUid() : null;
-        return uid != null ? uid : "";
+    public String mpGetInviteBaseUrl() {
+        return OnlineConfig.INVITE_BASE_URL;
     }
 
     @JavascriptInterface
-    public void mpSignIn() {
-        if (multiplayer != null) multiplayer.signIn();
+    public String mpGetServerUrl() {
+        return OnlineConfig.SERVER_URL;
     }
 
     @JavascriptInterface
-    public void mpCreateRoom(String playerName, String settingsJson) {
-        if (multiplayer != null) multiplayer.createRoom(playerName, settingsJson);
+    public String mpGetPlayerId() {
+        return multiplayer != null ? multiplayer.getPlayerId() : "";
     }
 
     @JavascriptInterface
-    public void mpJoinRoom(String roomCode, String playerName) {
-        if (multiplayer != null) multiplayer.joinRoom(roomCode, playerName);
+    public String mpGetActiveRoomCode() {
+        return multiplayer != null ? multiplayer.getActiveRoomCode() : "";
     }
 
     @JavascriptInterface
-    public void mpLeaveRoom(String roomCode) {
-        if (multiplayer != null) multiplayer.leaveRoom(roomCode);
+    public boolean mpIsConnected() {
+        return multiplayer != null && multiplayer.isConnected();
     }
 
     @JavascriptInterface
-    public void mpStartGame(String roomCode) {
-        if (multiplayer != null) multiplayer.startGame(roomCode);
+    public boolean mpIsNetworkAvailable() {
+        return multiplayer == null || multiplayer.isNetworkAvailable();
     }
 
     @JavascriptInterface
-    public void mpSubscribeRoom(String roomCode) {
-        if (multiplayer != null) multiplayer.subscribeToRoom(roomCode);
+    public String mpConsumePendingInvite() {
+        String code = multiplayer != null ? multiplayer.consumePendingInviteCode() : null;
+        return code != null ? code : "";
     }
 
     @JavascriptInterface
-    public void mpUnsubscribeRoom() {
-        if (multiplayer != null) multiplayer.unsubscribeFromRoom();
+    public String mpGetConnectionState() {
+        return multiplayer != null ? multiplayer.getConnectionState() : "idle";
     }
 
     @JavascriptInterface
-    public void mpSubmitTurn(String roomCode, int expectedTurnNumber, String expectedPhase, String patchJson) {
-        if (multiplayer != null) {
-            multiplayer.submitTurn(roomCode, expectedTurnNumber, expectedPhase, patchJson);
-        }
+    public String mpGetConnectionError() {
+        return multiplayer != null ? multiplayer.getConnectionError() : "";
+    }
+
+    @JavascriptInterface
+    public void mpConnect(String playerName, String avatar) {
+        if (multiplayer != null) multiplayer.connect(playerName, avatar, false);
+    }
+
+    @JavascriptInterface
+    public void mpRetryConnect(String playerName, String avatar) {
+        if (multiplayer != null) multiplayer.connect(playerName, avatar, true);
+    }
+
+    @JavascriptInterface
+    public void mpCreateRoom(String playerName, String avatar, int maxPlayers, String rulesJson) {
+        if (multiplayer != null) multiplayer.createRoom(playerName, avatar, maxPlayers, rulesJson);
+    }
+
+    @JavascriptInterface
+    public void mpJoinRoom(String roomCode, String playerName, String avatar) {
+        if (multiplayer != null) multiplayer.joinRoom(roomCode, playerName, avatar);
+    }
+
+    @JavascriptInterface
+    public void mpReconnectRoom(String roomCode) {
+        if (multiplayer != null) multiplayer.reconnectRoom(roomCode);
+    }
+
+    @JavascriptInterface
+    public void mpSetReady(boolean ready) {
+        if (multiplayer != null) multiplayer.setReady(ready);
+    }
+
+    @JavascriptInterface
+    public void mpLeaveRoom() {
+        if (multiplayer != null) multiplayer.leaveRoom();
+    }
+
+    @JavascriptInterface
+    public void mpStartGame() {
+        if (multiplayer != null) multiplayer.startGame();
+    }
+
+    @JavascriptInterface
+    public void mpRollDice(String actionId) {
+        if (multiplayer != null) multiplayer.rollDice(actionId);
+    }
+
+    @JavascriptInterface
+    public void mpMovePawn(int pawnIdx, String actionId) {
+        if (multiplayer != null) multiplayer.movePawn(pawnIdx, actionId);
+    }
+
+    @JavascriptInterface
+    public void mpJoinMatchmaking(String playerName, String avatar, int targetPlayers, String rulesJson) {
+        if (multiplayer != null) multiplayer.joinMatchmaking(playerName, avatar, targetPlayers, rulesJson);
+    }
+
+    @JavascriptInterface
+    public void mpCancelMatchmaking() {
+        if (multiplayer != null) multiplayer.cancelMatchmaking();
     }
 
     private Vibrator getVibrator() {
