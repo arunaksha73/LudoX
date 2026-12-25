@@ -31,6 +31,7 @@ public class MainActivity extends AppCompatActivity {
 
     private FrameLayout rootContainer;
     private WebView webView;
+    private FirebaseMultiplayerManager multiplayer;
     private boolean currentDark = false;
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
@@ -113,7 +114,8 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        webView.addJavascriptInterface(new LudoAndroidBridge(this), "AndroidBridge");
+        multiplayer = new FirebaseMultiplayerManager(this, webView);
+        webView.addJavascriptInterface(new LudoAndroidBridge(this, multiplayer), "AndroidBridge");
 
         rootContainer.addView(webView);
         setContentView(rootContainer);
@@ -147,6 +149,8 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         });
+
+        UpdateChecker.checkForUpdate(this);
     }
 
     public void applySystemTheme(boolean isDark) {
@@ -220,6 +224,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (multiplayer != null) {
+            multiplayer.onResume();
+        }
         if (webView != null) {
             webView.onResume();
             webView.evaluateJavascript("if (window.LudoApp && window.LudoApp.onResume) window.LudoApp.onResume();", null);
@@ -229,6 +236,10 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (multiplayer != null) {
+            multiplayer.destroy();
+            multiplayer = null;
+        }
         if (webView != null) {
             webView.stopLoading();
             webView.removeJavascriptInterface("AndroidBridge");

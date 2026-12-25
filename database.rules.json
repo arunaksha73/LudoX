@@ -1,0 +1,42 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$roomCode": {
+        ".read": "auth != null",
+        ".write": "auth != null && $roomCode.matches(/^[A-Z0-9]{6}$/) && (!data.exists() || data.child('players').child(auth.uid).exists() || data.child('status').val() === 'waiting')",
+        ".validate": "!newData.exists() || (newData.hasChildren(['roomCode', 'status', 'hostId', 'currentTurn', 'players', 'updatedAt']) && newData.child('roomCode').val() === $roomCode && (newData.child('status').val() === 'waiting' || newData.child('status').val() === 'playing' || newData.child('status').val() === 'finished'))",
+        "status": {
+          ".validate": "newData.val() === 'waiting' || newData.val() === 'playing' || newData.val() === 'finished'"
+        },
+        "hostId": {
+          ".validate": "newData.isString()"
+        },
+        "currentTurn": {
+          ".validate": "newData.isString()"
+        },
+        "turnNumber": {
+          ".validate": "!newData.exists() || (newData.isNumber() && newData.val() >= 1)"
+        },
+        "diceValue": {
+          ".validate": "!newData.exists() || (newData.isNumber() && newData.val() >= 1 && newData.val() <= 6)"
+        },
+        "players": {
+          "$uid": {
+            ".write": "auth != null && (auth.uid === $uid || root.child('rooms').child($roomCode).child('players').child(auth.uid).exists())",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 16"
+            },
+            "color": {
+              ".validate": "newData.val() === 'red' || newData.val() === 'green' || newData.val() === 'yellow' || newData.val() === 'blue'"
+            },
+            "online": {
+              ".validate": "newData.isBoolean()"
+            }
+          }
+        }
+      }
+    }
+  }
+}

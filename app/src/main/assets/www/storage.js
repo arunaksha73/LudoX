@@ -163,7 +163,9 @@
       LOBBY: 'ludo_lobby',
       ACTIVE_MATCH: 'ludo_active_match',
       STATS: 'ludo_stats',
-      COSMETICS: 'ludo_cosmetics'
+      COSMETICS: 'ludo_cosmetics',
+      ONLINE_NAME: 'ludo_online_name',
+      ONLINE_ROOM: 'ludo_online_room'
     },
     get,
     set,
@@ -194,6 +196,17 @@
     saveCosmetics: (c) => set('ludo_cosmetics', c),
     getProfile: () => Object.assign({}, DEFAULT_PROFILE, get('ludo_profile', {})),
     saveProfile: (p) => set('ludo_profile', p),
+    getOnlineName: () => {
+      const n = get('ludo_online_name', '');
+      return typeof n === 'string' && n.trim() ? n.trim().slice(0, 16) : '';
+    },
+    saveOnlineName: (name) => set('ludo_online_name', String(name || '').trim().slice(0, 16)),
+    getOnlineRoom: () => {
+      const c = get('ludo_online_room', '');
+      return typeof c === 'string' && /^[A-Z0-9]{6}$/.test(c) ? c : '';
+    },
+    saveOnlineRoom: (code) => set('ludo_online_room', String(code || '').trim().toUpperCase().slice(0, 6)),
+    clearOnlineRoom: () => remove('ludo_online_room'),
     getLobby: () => {
       const saved = get('ludo_lobby', null);
       if (!saved || !saved.seats) return JSON.parse(JSON.stringify(DEFAULT_LOBBY));

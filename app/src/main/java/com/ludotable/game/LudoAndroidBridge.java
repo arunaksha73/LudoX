@@ -1,6 +1,8 @@
 package com.ludotable.game;
 
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -19,10 +21,12 @@ public class LudoAndroidBridge {
     private static final String PREFS_NAME = "ludo_table_prefs";
     private final MainActivity activity;
     private final SharedPreferences prefs;
+    private final FirebaseMultiplayerManager multiplayer;
 
-    public LudoAndroidBridge(MainActivity activity) {
+    public LudoAndroidBridge(MainActivity activity, FirebaseMultiplayerManager multiplayer) {
         this.activity = activity;
         this.prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.multiplayer = multiplayer;
     }
 
     @JavascriptInterface
@@ -154,6 +158,70 @@ public class LudoAndroidBridge {
                 Toast.makeText(activity, "Unable to open link.", Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    @JavascriptInterface
+    public void copyToClipboard(String text) {
+        if (text == null) return;
+        activity.runOnUiThread(() -> {
+            ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Room Code", text));
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public boolean isFirebaseConfigured() {
+        return multiplayer != null && multiplayer.isConfigured();
+    }
+
+    @JavascriptInterface
+    public String getMultiplayerUid() {
+        String uid = multiplayer != null ? multiplayer.getCurrentUid() : null;
+        return uid != null ? uid : "";
+    }
+
+    @JavascriptInterface
+    public void mpSignIn() {
+        if (multiplayer != null) multiplayer.signIn();
+    }
+
+    @JavascriptInterface
+    public void mpCreateRoom(String playerName, String settingsJson) {
+        if (multiplayer != null) multiplayer.createRoom(playerName, settingsJson);
+    }
+
+    @JavascriptInterface
+    public void mpJoinRoom(String roomCode, String playerName) {
+        if (multiplayer != null) multiplayer.joinRoom(roomCode, playerName);
+    }
+
+    @JavascriptInterface
+    public void mpLeaveRoom(String roomCode) {
+        if (multiplayer != null) multiplayer.leaveRoom(roomCode);
+    }
+
+    @JavascriptInterface
+    public void mpStartGame(String roomCode) {
+        if (multiplayer != null) multiplayer.startGame(roomCode);
+    }
+
+    @JavascriptInterface
+    public void mpSubscribeRoom(String roomCode) {
+        if (multiplayer != null) multiplayer.subscribeToRoom(roomCode);
+    }
+
+    @JavascriptInterface
+    public void mpUnsubscribeRoom() {
+        if (multiplayer != null) multiplayer.unsubscribeFromRoom();
+    }
+
+    @JavascriptInterface
+    public void mpSubmitTurn(String roomCode, int expectedTurnNumber, String expectedPhase, String patchJson) {
+        if (multiplayer != null) {
+            multiplayer.submitTurn(roomCode, expectedTurnNumber, expectedPhase, patchJson);
+        }
     }
 
     private Vibrator getVibrator() {
