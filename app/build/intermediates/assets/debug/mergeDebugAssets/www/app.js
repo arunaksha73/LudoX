@@ -161,6 +161,7 @@
   let pendingDeepLinkCode = '';
   let onlineHubBusy = null; // null | 'mm' | 'create' | 'join' | 'rejoin'
   let onlineLastConnError = '';
+  let onlineConnectingHint = '';
 
   const $ = (id) => document.getElementById(id);
 
@@ -1306,8 +1307,12 @@
         if (retryBtn) retryBtn.hidden = false;
       } else if (st === 'error') {
         banner.hidden = false;
-        bannerText.textContent = errMsg || `Unable to reach LudoX server (${M.getServerUrl ? M.getServerUrl() : 'https://play.ludox.app'}).`;
+        bannerText.textContent = errMsg || `Unable to reach LudoX server (${M.getServerUrl ? M.getServerUrl() : 'https://ludox-server-5ey5.onrender.com'}).`;
         if (retryBtn) retryBtn.hidden = false;
+      } else if (st === 'connecting' && onlineConnectingHint) {
+        banner.hidden = false;
+        bannerText.textContent = onlineConnectingHint;
+        if (retryBtn) retryBtn.hidden = true;
       } else if (!hasName) {
         banner.hidden = false;
         bannerText.textContent = 'Enter your player name (1–16 characters) to play online.';
@@ -1534,12 +1539,14 @@
   function handleOnlineEvent(eventName, data) {
     if (eventName === 'connecting') {
       onlineLastConnError = '';
+      onlineConnectingHint = (data && data.message) ? String(data.message) : '';
       updateOnlineConnPills();
       return;
     }
 
     if (eventName === 'auth:ready') {
       onlineLastConnError = '';
+      onlineConnectingHint = '';
       updateOnlineConnPills();
       if (pendingDeepLinkCode) {
         attemptPendingDeepLinkJoin();
@@ -1548,6 +1555,7 @@
     }
 
     if (eventName === 'auth:error' || eventName === 'connect_error' || eventName === 'error') {
+      onlineConnectingHint = '';
       onlineLastConnError = (data && data.error) ? String(data.error) : 'Unable to reach online server.';
       updateOnlineConnPills();
       if (currentScreen === 'online-hub' || currentScreen === 'online-matchmaking' || currentScreen === 'online-lobby') {

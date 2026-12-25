@@ -161,6 +161,7 @@
   let pendingDeepLinkCode = '';
   let onlineHubBusy = null; // null | 'mm' | 'create' | 'join' | 'rejoin'
   let onlineLastConnError = '';
+  let onlineConnectingHint = '';
 
   const $ = (id) => document.getElementById(id);
 
@@ -1306,8 +1307,12 @@
         if (retryBtn) retryBtn.hidden = false;
       } else if (st === 'error') {
         banner.hidden = false;
-        bannerText.textContent = errMsg || `Unable to reach LudoX server (${M.getServerUrl ? M.getServerUrl() : 'https://play.ludox.app'}).`;
+        bannerText.textContent = errMsg || `Unable to reach LudoX server (${M.getServerUrl ? M.getServerUrl() : 'https://ludox-server-5ey5.onrender.com'}).`;
         if (retryBtn) retryBtn.hidden = false;
+      } else if (st === 'connecting' && onlineConnectingHint) {
+        banner.hidden = false;
+        bannerText.textContent = onlineConnectingHint;
+        if (retryBtn) retryBtn.hidden = true;
       } else if (!hasName) {
         banner.hidden = false;
         bannerText.textContent = 'Enter your player name (1–16 characters) to play online.';
@@ -1393,7 +1398,7 @@
     updateOnlineConnPills();
     if (!onlineRoom) return;
     const code = onlineRoom.roomCode || '------';
-    const inviteUrl = onlineRoom.inviteUrl || M.buildInviteUrl(code);
+    const inviteUrl = M.normalizeInviteUrl ? M.normalizeInviteUrl(code, onlineRoom.inviteUrl) : (onlineRoom.inviteUrl || M.buildInviteUrl(code));
     $('online-room-code').textContent = code;
     $('online-invite-url').textContent = inviteUrl;
 
@@ -1534,12 +1539,14 @@
   function handleOnlineEvent(eventName, data) {
     if (eventName === 'connecting') {
       onlineLastConnError = '';
+      onlineConnectingHint = (data && data.message) ? String(data.message) : '';
       updateOnlineConnPills();
       return;
     }
 
     if (eventName === 'auth:ready') {
       onlineLastConnError = '';
+      onlineConnectingHint = '';
       updateOnlineConnPills();
       if (pendingDeepLinkCode) {
         attemptPendingDeepLinkJoin();
@@ -1548,6 +1555,7 @@
     }
 
     if (eventName === 'auth:error' || eventName === 'connect_error' || eventName === 'error') {
+      onlineConnectingHint = '';
       onlineLastConnError = (data && data.error) ? String(data.error) : 'Unable to reach online server.';
       updateOnlineConnPills();
       if (currentScreen === 'online-hub' || currentScreen === 'online-matchmaking' || currentScreen === 'online-lobby') {
@@ -1787,10 +1795,38 @@
 
   function handleIncomingDeepLink(roomCode) {
     const clean = String(roomCode || '').trim();
-    if (!/^\d{6}$/.test(clean)) return;
-    pendingDeepLinkCode = clean;
+    const errEl = $('online-join-error');
     const codeInput = $('online-join-code');
+
+    if (clean === 'INVALID' || !/^\d{6}$/.test(clean)) {
+      pendingDeepLinkCode = '';
+      showScreen('online-hub');
+      if (errEl) {
+        errEl.textContent = 'Invalid invite link. Enter a valid 6-digit room code.';
+        errEl.hidden = false;
+      }
+      showToast('Invalid room invite link.', 2600);
+      return;
+    }
+
+    // Prevent duplicate navigation if player is already inside this exact room
+    if (onlineRoom && onlineRoom.roomCode === clean && (currentScreen === 'online-lobby' || currentScreen === 'active-board')) {
+      showToast(`Already in room ${clean}.`, 1800);
+      return;
+    }
+
+    if (errEl) errEl.hidden = true;
     if (codeInput) codeInput.value = clean;
+
+    // Avoid silently abandoning a different live online match; pre-fill code for intentional join
+    if (isOnlineGame && currentScreen === 'active-board' && onlineRoom && onlineRoom.roomCode !== clean) {
+      pendingDeepLinkCode = '';
+      showScreen('online-hub');
+      showToast(`Invite code ${clean} loaded. Tap Join to switch rooms.`, 2800);
+      return;
+    }
+
+    pendingDeepLinkCode = clean;
     showScreen('online-hub');
 
     const savedName = M.getLocalName();
@@ -1812,9 +1848,15 @@
     if (!pendingDeepLinkCode || !M.isConnected()) return;
     const code = pendingDeepLinkCode;
     pendingDeepLinkCode = '';
+    const errEl = $('online-join-error');
+    const codeInput = $('online-join-code');
+    if (codeInput) codeInput.value = code;
     const name = ($('online-player-name')?.value || '').trim() || M.getLocalName() || 'Player';
+    onlineHubBusy = 'join';
+    updateOnlineHubUI();
     M.joinRoom(code, name, onlineAvatar)
       .then((res) => {
+        if (errEl) errEl.hidden = true;
         if (res.room) {
           onlineRoom = res.room;
           if (res.room.status === 'playing') enterOnlineMatch(res.room);
@@ -1822,7 +1864,16 @@
         }
       })
       .catch((err) => {
-        showToast(err && err.message ? err.message : 'Could not join invited room', 2800);
+        const msg = err && err.message ? err.message : 'Could not join invited room';
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.hidden = false;
+        }
+        showToast(msg, 2800);
+      })
+      .finally(() => {
+        onlineHubBusy = null;
+        updateOnlineHubUI();
       });
   }
 
@@ -2522,8 +2573,17 @@
 
   // ---------- Event Wiring ----------
   function bindEvents() {
-    // Unlock audio on first pointer interaction
-    document.addEventListener('pointerdown', () => A.unlock(), { once: true });
+    // Keep Web Audio unlocked on user gestures (idempotent; resumes suspended contexts cleanly)
+    document.addEventListener('pointerdown', () => A.unlock(), { passive: true });
+    // Mirror pause/resume cleanly for browser tabs as well as Android WebView
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        A.pauseAll();
+      } else {
+        settings = S.getSettings();
+        A.syncMusic();
+      }
+    });
 
     // Home Menu
     $('home-theme-btn').addEventListener('click', () => {
@@ -2747,7 +2807,8 @@
     $('online-copy-link-btn').addEventListener('click', () => {
       A.play('tap'); haptic('tap');
       const code = onlineRoom ? onlineRoom.roomCode : M.getActiveRoomCode();
-      const url = onlineRoom && onlineRoom.inviteUrl ? onlineRoom.inviteUrl : M.buildInviteUrl(code);
+      const rawUrl = onlineRoom ? onlineRoom.inviteUrl : '';
+      const url = M.normalizeInviteUrl ? M.normalizeInviteUrl(code, rawUrl) : (rawUrl || M.buildInviteUrl(code));
       M.copyInviteLink(url).then((ok) => {
         showToast(ok ? 'Invite link copied!' : url);
       });
@@ -2755,7 +2816,8 @@
     $('online-whatsapp-btn').addEventListener('click', () => {
       A.play('tap'); haptic('tap');
       const code = onlineRoom ? onlineRoom.roomCode : M.getActiveRoomCode();
-      const url = onlineRoom && onlineRoom.inviteUrl ? onlineRoom.inviteUrl : M.buildInviteUrl(code);
+      const rawUrl = onlineRoom ? onlineRoom.inviteUrl : '';
+      const url = M.normalizeInviteUrl ? M.normalizeInviteUrl(code, rawUrl) : (rawUrl || M.buildInviteUrl(code));
       M.shareInvite(code, url);
     });
     $('online-ready-btn').addEventListener('click', () => {
@@ -3089,7 +3151,7 @@
       return 'exit';
     },
     onPause() {
-      A.stopMusic();
+      A.pauseAll();
       clearAiTimer();
       clearRollTimers();
       hideHandoffBanner();
@@ -3109,7 +3171,7 @@
       applyTheme(settings.darkTheme);
       applyAnimSpeed();
       applyCosmetics();
-      if (settings.backgroundMusic) A.syncMusic();
+      A.syncMusic();
       if (currentScreen === 'active-board') {
         S.setKeepScreenOn(true);
         startMatchTimer();
@@ -3139,6 +3201,7 @@
     bindEvents();
     refreshHomeMenu();
     showScreen('home-menu');
+    A.syncMusic();
 
     // If app was cold-started via a WhatsApp / App Link invite URL, auto-route to join!
     if (M) {

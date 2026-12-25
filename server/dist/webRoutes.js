@@ -67,11 +67,10 @@ export function registerWebRoutes(app, config, store, matchmaker, limiter, start
         const rawCode = String(req.params.roomCode || '').trim();
         const valid = isValidRoomCode(rawCode);
         const summary = valid ? store.getRoomSummary(rawCode) : null;
-        const hostOnly = config.inviteBaseUrl.replace(/^https?:\/\//i, '');
         const apkUrl = escapeHtml(config.apkDownloadUrl);
         const safeCode = escapeHtml(valid ? rawCode : '------');
         const intentUrl = valid
-            ? `intent://${hostOnly}/join/${rawCode}#Intent;scheme=https;package=${encodeURIComponent(config.androidPackageName)};S.browser_fallback_url=${encodeURIComponent(config.apkDownloadUrl)};end`
+            ? `intent://join/${rawCode}#Intent;scheme=ludox;package=${encodeURIComponent(config.androidPackageName)};S.browser_fallback_url=${encodeURIComponent(config.apkDownloadUrl)};end`
             : config.apkDownloadUrl;
         let statusText = 'Enter this 6-digit code in LudoX to join.';
         let statusClass = 'status--neutral';

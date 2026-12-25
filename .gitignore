@@ -1,0 +1,31 @@
+# Release signing & local secrets (NEVER commit)
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+key.properties
+keystore.properties
+signing.properties
+local.properties
+.env
+server/.env
+server/.env.*
+!server/.env.example
+
+# Android / Gradle build outputs & caches
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Android Studio / IDE
+.idea/
+*.iml
+
+# Node / Backend generated artifacts
+server/node_modules/
+server/dist/
+npm-debug.log*

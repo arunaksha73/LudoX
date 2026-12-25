@@ -311,7 +311,7 @@
         <section class="card online-code-card">
           <div class="text-label-sm text-muted">Room Code</div>
           <div id="online-room-code" class="online-code-value tabular-nums">------</div>
-          <div id="online-invite-url" class="online-invite-url">https://play.ludox.app/join/------</div>
+          <div id="online-invite-url" class="online-invite-url">https://ludox-server-5ey5.onrender.com/join/------</div>
           <div class="grid-2 w-full" style="gap:var(--gutter-sm);">
             <button id="online-copy-code-btn" type="button" class="btn-secondary pressable">
               <span data-icon="content_copy" class="icon" style="width:16px;height:16px;"></span>
@@ -614,7 +614,7 @@
               <span data-icon="music_note" class="icon text-secondary" style="width:20px;height:20px;"></span>
               <span class="text-label-lg">Background Music</span>
             </div>
-            <button data-setting="backgroundMusic" type="button" role="switch" aria-checked="false" aria-label="Toggle background music" class="switch">
+            <button data-setting="backgroundMusic" type="button" role="switch" aria-checked="true" aria-label="Toggle background music" class="switch">
               <span class="switch-knob"></span>
             </button>
           </div>
@@ -771,17 +771,26 @@
 
     <!-- About Modal -->
     <div id="modal-about" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="about-title">
-      <div class="modal-card">
+      <div class="modal-card modal-card--scroll">
         <div class="flex items-center justify-between gap-sm">
-          <h2 id="about-title" class="font-headline text-title-lg" style="margin:0;">About Ludo Table</h2>
+          <h2 id="about-title" class="font-headline text-title-lg" style="margin:0;">About LudoX</h2>
           <button id="about-close-btn" type="button" class="btn-close" aria-label="Close about dialog">
             <span data-icon="close" class="icon" style="width:18px;height:18px;"></span>
           </button>
         </div>
+        <div class="pill pill--offline" style="align-self:flex-start;">LudoX — Offline &amp; Online Multiplayer</div>
         <p class="text-body-md text-muted" style="margin:0;">
-          Built for 100% offline play with classic Indian Ludo rules, local save-and-resume, and smart AI opponents. No internet, accounts, or ads required.
+          LudoX is a modern, ad-free Ludo game designed for fun with friends and family. Play offline against AI, enjoy local Pass &amp; Play multiplayer, or connect with friends online through private rooms. No advertisements, just pure gameplay.
         </p>
-        <div class="font-mono text-mono-sm text-muted">Version 1.0 · Offline Edition</div>
+        <ul class="about-features" aria-label="Key features">
+          <li class="about-feature"><span aria-hidden="true">🎮</span><span>Offline Solo AI</span></li>
+          <li class="about-feature"><span aria-hidden="true">👥</span><span>Offline Pass &amp; Play Multiplayer</span></li>
+          <li class="about-feature"><span aria-hidden="true">🌐</span><span>Online Multiplayer</span></li>
+          <li class="about-feature"><span aria-hidden="true">🚫</span><span>Ad-Free Experience</span></li>
+          <li class="about-feature"><span aria-hidden="true">🎲</span><span>Private Rooms</span></li>
+          <li class="about-feature"><span aria-hidden="true">⚡</span><span>Free to Play</span></li>
+        </ul>
+        <div class="font-mono text-mono-sm text-muted">Version 1.0.0 · LudoX — Offline &amp; Online Multiplayer</div>
       </div>
     </div>
 

@@ -5,13 +5,26 @@
   let musicTimer = null;
   let musicPlaying = false;
   let musicStep = 0;
+  let resumePending = false;
 
   function ensureCtx() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
       if (!ctx) ctx = new AC();
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (ctx.state === 'suspended' && !resumePending) {
+        resumePending = true;
+        ctx.resume()
+          .then(() => {
+            resumePending = false;
+            if (musicPlaying && musicStep === 0 && window.LudoStorage.getSettings().backgroundMusic) {
+              tickMusic();
+            }
+          })
+          .catch(() => {
+            resumePending = false;
+          });
+      }
       return ctx;
     } catch (_) {
       return null;
@@ -150,6 +163,10 @@
     if (musicPlaying) return;
     if (!window.LudoStorage.getSettings().backgroundMusic) return;
     musicPlaying = true;
+    if (musicTimer !== null) {
+      window.clearInterval(musicTimer);
+      musicTimer = null;
+    }
     ensureCtx();
     tickMusic();
     musicTimer = window.setInterval(tickMusic, 650);
@@ -161,6 +178,15 @@
       window.clearInterval(musicTimer);
       musicTimer = null;
     }
+  }
+
+  function pauseAll() {
+    stopMusic();
+    try {
+      if (ctx && ctx.state === 'running') {
+        ctx.suspend().catch(() => {});
+      }
+    } catch (_) {}
   }
 
   function syncMusic() {
@@ -178,5 +204,5 @@
     }
   }
 
-  window.LudoAudio = { play, startMusic, stopMusic, syncMusic, unlock };
+  window.LudoAudio = { play, startMusic, stopMusic, pauseAll, syncMusic, unlock };
 })();

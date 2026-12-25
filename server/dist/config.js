@@ -19,13 +19,16 @@ export function loadConfig(overrides) {
             .filter(Boolean);
     }
     const fpRaw = (process.env.ANDROID_SHA256_CERT_FINGERPRINTS ?? '').trim();
+    const defaultProductionFingerprints = [
+        'AB:1E:8E:D9:4D:17:4C:21:C3:23:54:0D:C3:0A:B1:4E:60:73:D4:B4:61:22:D7:50:87:33:65:2F:96:E0:F2:CA',
+    ];
     const fingerprints = fpRaw
         ? fpRaw
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean)
-        : [];
-    const publicBaseUrl = stripTrailingSlash(process.env.PUBLIC_BASE_URL || 'https://play.ludox.app');
+        : defaultProductionFingerprints;
+    const publicBaseUrl = stripTrailingSlash(process.env.PUBLIC_BASE_URL || 'https://ludox-server-5ey5.onrender.com');
     const inviteBaseUrl = stripTrailingSlash(process.env.INVITE_BASE_URL || publicBaseUrl);
     const cfg = {
         port: parseIntEnv('PORT', 3000, 0),

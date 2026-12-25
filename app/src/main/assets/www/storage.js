@@ -114,7 +114,7 @@
     captureBonusTurn: true,
     safeStarCells: true,
     soundEffects: true,
-    backgroundMusic: false,
+    backgroundMusic: true,
     hapticFeedback: true,
     darkTheme: false,
     gameSpeed: 1,

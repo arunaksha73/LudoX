@@ -236,17 +236,36 @@ public class MainActivity extends AppCompatActivity {
     private void handleDeepLinkIntent(Intent intent) {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
         Uri data = intent.getData();
-        if (data == null || !"https".equalsIgnoreCase(data.getScheme())) return;
+        if (data == null || multiplayer == null) return;
+
+        String scheme = data.getScheme();
         String host = data.getHost();
-        if (host == null || !host.equalsIgnoreCase("play.ludox.app")) return;
         String path = data.getPath();
-        if (path == null || !path.startsWith("/join/")) return;
-        String rawCode = path.substring("/join/".length()).trim();
+        String rawCode = null;
+
+        if ("https".equalsIgnoreCase(scheme)) {
+            boolean validHost = host != null && (
+                host.equalsIgnoreCase("ludox-server-5ey5.onrender.com")
+                    || host.equalsIgnoreCase("play.ludox.app")
+            );
+            if (!validHost || path == null || !path.startsWith("/join/")) return;
+            rawCode = path.substring("/join/".length()).trim();
+        } else if ("ludox".equalsIgnoreCase(scheme) && "join".equalsIgnoreCase(host)) {
+            rawCode = path == null ? "" : path.replaceFirst("^/+", "").trim();
+        } else {
+            return;
+        }
+
         int slash = rawCode.indexOf('/');
         if (slash >= 0) rawCode = rawCode.substring(0, slash);
-        if (rawCode.matches("\\d{6}") && multiplayer != null) {
+
+        if (rawCode.matches("\\d{6}")) {
             multiplayer.setPendingInviteCode(rawCode);
+        } else {
+            multiplayer.setPendingInviteCode("INVALID");
         }
+        // Consume intent URI so configuration changes do not replay the same deep link
+        intent.setData(null);
     }
 
     @Override

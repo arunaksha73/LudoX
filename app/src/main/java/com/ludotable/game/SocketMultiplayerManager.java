@@ -35,7 +35,8 @@ public class SocketMultiplayerManager {
     private static final String KEY_PLAYER_ID = "mp_player_id";
     private static final String KEY_RECONNECT_TOKEN = "mp_reconnect_token";
     private static final String KEY_ACTIVE_ROOM = "mp_active_room_code";
-    private static final long CONNECT_TIMEOUT_MS = 10_000L;
+    private static final long CONNECT_TIMEOUT_MS = 45_000L;
+    private static final long WAKE_UP_HINT_MS = 4_500L;
 
     private final MainActivity activity;
     private final WebView webView;
@@ -56,12 +57,26 @@ public class SocketMultiplayerManager {
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
 
+    private final Runnable wakeUpHintTask = () -> {
+        synchronized (SocketMultiplayerManager.this) {
+            if (!isAuthenticated && isConnecting) {
+                try {
+                    String payload = new JSONObject()
+                        .put("serverUrl", OnlineConfig.SERVER_URL)
+                        .put("message", "Waking up LudoX server… this can take up to 45s on first load.")
+                        .toString();
+                    dispatchEvent("connecting", payload);
+                } catch (JSONException ignored) {}
+            }
+        }
+    };
+
     private final Runnable connectTimeoutTask = () -> {
         synchronized (SocketMultiplayerManager.this) {
             if (!isAuthenticated && isConnecting) {
                 isConnecting = false;
                 String msg = "Timed out reaching " + OnlineConfig.SERVER_URL
-                    + ". Check that the LudoX server is running and reachable.";
+                    + ". The server may still be waking up — tap Retry in a moment.";
                 lastConnState = "error";
                 lastConnError = msg;
                 failPendingEmits(msg);
@@ -121,9 +136,11 @@ public class SocketMultiplayerManager {
     }
 
     public void setPendingInviteCode(@Nullable String roomCode) {
-        if (roomCode != null && roomCode.matches("\\d{6}")) {
-            pendingInviteCode = roomCode;
-            dispatchJs("window.LudoMultiplayer && window.LudoMultiplayer._onDeepLink && window.LudoMultiplayer._onDeepLink(" + JSONObject.quote(roomCode) + ");");
+        if (roomCode == null) return;
+        String clean = roomCode.trim();
+        if (clean.matches("\\d{6}") || "INVALID".equals(clean)) {
+            pendingInviteCode = clean;
+            dispatchJs("window.LudoMultiplayer && window.LudoMultiplayer._onDeepLink && window.LudoMultiplayer._onDeepLink(" + JSONObject.quote(clean) + ");");
         }
     }
 
@@ -160,6 +177,7 @@ public class SocketMultiplayerManager {
                         isConnecting = false;
                         lastConnState = "no-net";
                         lastConnError = "No internet connection.";
+                        mainHandler.removeCallbacks(wakeUpHintTask);
                         mainHandler.removeCallbacks(connectTimeoutTask);
                         failPendingEmits("No internet connection.");
                         dispatchEvent("network", "{\"online\":false}");
@@ -215,9 +233,10 @@ public class SocketMultiplayerManager {
                     .setReconnection(true)
                     .setReconnectionAttempts(Integer.MAX_VALUE)
                     .setReconnectionDelay(1000)
-                    .setReconnectionDelayMax(8000)
-                    .setTimeout(10000)
-                    .setTransports(new String[]{"websocket", "polling"})
+                    .setReconnectionDelayMax(5000)
+                    .setTimeout(25000)
+                    // Start with HTTPS polling handshake then upgrade cleanly to WSS (Socket.IO v4 standard)
+                    .setTransports(new String[]{"polling", "websocket"})
                     .build();
                 socket = IO.socket(serverUri, opts);
                 attachListeners(socket);
@@ -236,7 +255,9 @@ public class SocketMultiplayerManager {
                 isConnecting = true;
                 lastConnState = "connecting";
                 lastConnError = "";
+                mainHandler.removeCallbacks(wakeUpHintTask);
                 mainHandler.removeCallbacks(connectTimeoutTask);
+                mainHandler.postDelayed(wakeUpHintTask, WAKE_UP_HINT_MS);
                 mainHandler.postDelayed(connectTimeoutTask, CONNECT_TIMEOUT_MS);
                 dispatchEvent("connecting", "{\"serverUrl\":" + JSONObject.quote(OnlineConfig.SERVER_URL) + "}");
                 socket.connect();
@@ -282,6 +303,7 @@ public class SocketMultiplayerManager {
                 isConnecting = false;
                 lastConnState = isNetworkAvailable ? "error" : "no-net";
                 lastConnError = msg;
+                mainHandler.removeCallbacks(wakeUpHintTask);
                 mainHandler.removeCallbacks(connectTimeoutTask);
                 failPendingEmits(msg);
             }
@@ -348,6 +370,7 @@ public class SocketMultiplayerManager {
                         isConnecting = false;
                         lastConnState = "connected";
                         lastConnError = "";
+                        mainHandler.removeCallbacks(wakeUpHintTask);
                         mainHandler.removeCallbacks(connectTimeoutTask);
                     }
                     dispatchConnection(true);
@@ -366,6 +389,7 @@ public class SocketMultiplayerManager {
                         isConnecting = false;
                         lastConnState = "error";
                         lastConnError = msg;
+                        mainHandler.removeCallbacks(wakeUpHintTask);
                         mainHandler.removeCallbacks(connectTimeoutTask);
                         failPendingEmits(msg);
                     }

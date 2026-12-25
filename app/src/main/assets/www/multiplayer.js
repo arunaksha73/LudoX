@@ -34,8 +34,13 @@
   let wsAckMap = {};
   let wsPendingEmits = [];
   let wsConnectTimer = null;
+  let wsWakeTimer = null;
   let wsLatestName = 'Player';
   let wsLatestAvatar = 'crown';
+
+  const PROD_SERVER_URL = 'https://ludox-server-5ey5.onrender.com';
+  const COLD_START_TIMEOUT_MS = 45000;
+  const WAKE_HINT_MS = 4500;
 
   function makeActionId(prefix) {
     return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -69,7 +74,7 @@
         return `http://${host}:3000`;
       }
     } catch (_) {}
-    return 'https://play.ludox.app';
+    return PROD_SERVER_URL;
   }
 
   function toWsUrl(httpUrl) {
@@ -79,6 +84,8 @@
   }
 
   function enqueue(action) {
+    const isColdStartAction = action === 'create' || action === 'join' || action === 'reconnect' || action === 'mm_join';
+    const timeoutMs = isColdStartAction ? COLD_START_TIMEOUT_MS : 15000;
     return new Promise((resolve, reject) => {
       if (!pendingActions[action]) pendingActions[action] = [];
       const timer = window.setTimeout(() => {
@@ -86,8 +93,8 @@
         if (!q) return;
         const idx = q.findIndex((it) => it.resolve === resolve);
         if (idx >= 0) q.splice(idx, 1);
-        reject(new Error('Request timed out. Check your connection.'));
-      }, 15000);
+        reject(new Error('Request timed out. Check your connection or tap Retry.'));
+      }, timeoutMs);
       pendingActions[action].push({
         resolve: (v) => { window.clearTimeout(timer); resolve(v); },
         reject: (e) => { window.clearTimeout(timer); reject(e); }
@@ -147,6 +154,10 @@
     if (wsConnectTimer !== null) {
       window.clearTimeout(wsConnectTimer);
       wsConnectTimer = null;
+    }
+    if (wsWakeTimer !== null) {
+      window.clearTimeout(wsWakeTimer);
+      wsWakeTimer = null;
     }
   }
 
@@ -381,12 +392,21 @@
       return;
     }
 
+    wsWakeTimer = window.setTimeout(() => {
+      if (!wsAuthenticated && connState === 'connecting') {
+        emitLocalEvent('connecting', {
+          serverUrl,
+          message: 'Waking up LudoX server… this can take up to 45s on first load.'
+        });
+      }
+    }, WAKE_HINT_MS);
+
     wsConnectTimer = window.setTimeout(() => {
       if (!wsAuthenticated) {
         try { if (ws) ws.close(); } catch (_) {}
-        handleFailure(`Timed out connecting to LudoX server (${serverUrl}).`);
+        handleFailure(`Timed out connecting to LudoX server (${serverUrl}). It may still be waking up — tap Retry.`);
       }
-    }, 8000);
+    }, COLD_START_TIMEOUT_MS);
 
     ws.onmessage = (evt) => wsHandleMessage(evt.data);
     ws.onerror = () => {
@@ -433,7 +453,7 @@
 
   function getServerUrl() {
     if (hasSocketBridge() && typeof window.AndroidBridge.mpGetServerUrl === 'function') {
-      return window.AndroidBridge.mpGetServerUrl() || 'https://play.ludox.app';
+      return window.AndroidBridge.mpGetServerUrl() || PROD_SERVER_URL;
     }
     return getBrowserServerUrl();
   }
@@ -501,7 +521,7 @@
 
   function getInviteBaseUrl() {
     if (hasSocketBridge() && typeof window.AndroidBridge.mpGetInviteBaseUrl === 'function') {
-      return window.AndroidBridge.mpGetInviteBaseUrl() || 'https://play.ludox.app';
+      return window.AndroidBridge.mpGetInviteBaseUrl() || PROD_SERVER_URL;
     }
     return getBrowserServerUrl();
   }
@@ -509,6 +529,15 @@
   function buildInviteUrl(roomCode) {
     const code = String(roomCode || '').trim();
     return `${getInviteBaseUrl().replace(/\/+$/, '')}/join/${code}`;
+  }
+
+  function normalizeInviteUrl(roomCode, serverInviteUrl) {
+    const code = String(roomCode || '').trim();
+    const raw = String(serverInviteUrl || '').trim();
+    if (!raw || /:\/\/play\.ludox\.app\//i.test(raw)) {
+      return buildInviteUrl(code);
+    }
+    return raw;
   }
 
   function getServerNow() {
@@ -776,8 +805,10 @@
   }
 
   function _onDeepLink(roomCode) {
-    if (typeof listeners.onDeepLink === 'function' && /^\d{6}$/.test(String(roomCode || ''))) {
-      listeners.onDeepLink(String(roomCode));
+    const clean = String(roomCode || '').trim();
+    if (typeof listeners.onDeepLink === 'function' && (/^\d{6}$/.test(clean) || clean === 'INVALID')) {
+      consumePendingInvite();
+      listeners.onDeepLink(clean);
     }
   }
 
@@ -793,6 +824,7 @@
     getActiveRoomCode,
     getInviteBaseUrl,
     buildInviteUrl,
+    normalizeInviteUrl,
     getServerNow,
     syncServerTime,
     getLocalName,

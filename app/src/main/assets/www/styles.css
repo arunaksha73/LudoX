@@ -1645,6 +1645,30 @@ html.dark .social-icon--github {
   gap: var(--gutter-sm);
 }
 
+/* About Feature List */
+.about-features {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.about-feature {
+  display: flex;
+  align-items: center;
+  gap: var(--gutter-sm);
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  background-color: var(--surface-low);
+  border: 1.5px solid var(--ink-border);
+  color: var(--on-surface);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
 .rule-item {
   display: flex;
   align-items: flex-start;

@@ -29,7 +29,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Verified Android App Links for WhatsApp / Telegram room invite URLs -->
+            <!-- Verified Android App Links for WhatsApp / Telegram room invite URLs (Render production) -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="ludox-server-5ey5.onrender.com"
+                    android:pathPrefix="/join/" />
+            </intent-filter>
+
+            <!-- Custom domain App Link (kept for future play.ludox.app cutover) -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -38,6 +49,16 @@
                     android:scheme="https"
                     android:host="play.ludox.app"
                     android:pathPrefix="/join/" />
+            </intent-filter>
+
+            <!-- Custom scheme fallback for "Open in LudoX" button inside mobile webviews/browsers -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="ludox"
+                    android:host="join" />
             </intent-filter>
         </activity>
 
