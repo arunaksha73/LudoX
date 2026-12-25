@@ -1,41 +1,87 @@
-# Ludo Table — Offline Android Project
+# LudoX
 
-Complete offline Android Studio project built directly from your **Ludo Table** Stitch UI design (`ludo_table_design_system.md` + all 7 screens).
+An Android Ludo game with offline play against bots, pass-and-play, and online multiplayer.
 
-## What's Included
-- **All 7 Stitch Screens (Light & Dark Themes):** Home Menu, Mode Lobby (`Pass & Play` / `Solo vs Bots`), Solo vs AI Setup, Active Match Board (15x15), Match Results & Rewards, Settings & House Rules, and Statistics & Match History.
-- **Classic Indian Ludo Engine (`engine.js`):** 52-cell clockwise outer track + 5-cell home stretches, roll 6 to exit yard, exact roll to finish, safe colored starts + safe star cells, single-pawn captures, 2-pawn same-color defensive blockades, Quick Table mode, Consecutive-6 Penalty, Capture Bonus Turn, and Finish Bonus Turn.
-- **3-Tier AI (`Easy`, `Medium`, `Hard`):** Evaluates captures, threat avoidance, blockades, safe stars, yard exits, and exact home finishes.
-- **Offline Assets & Audio:** No `INTERNET` permission, no external CDN/font requests (inline SVG icons + bundled CSS + Web Audio API SFX & ambient music loop).
-- **Native Android Shell:** Java 17 + `AppCompatActivity`, `SharedPreferences` persistence via `LudoAndroidBridge`, `VibrationEffect` haptics, Android 7–16 inset handling, and hardware back-button handling.
+**[Download the latest APK](https://github.com/arunaksha73/LudoX/releases/latest)** (Android 7.0 or newer)
 
-## Project Configuration
-- **Android Gradle Plugin:** `8.13.2`
-- **Gradle Wrapper Target:** `8.13`
-- **Compile / Target SDK:** `36` (`minSdk = 24`, Android 7.0+)
-- **JDK:** `17`
-- **Dependency:** `androidx.appcompat:appcompat:1.7.1`
+## Features
 
-## How to Build the Installable APK
+- **Solo vs AI** with Easy, Medium and Hard difficulty
+- **Pass & Play** on one device
+- **Online multiplayer** with room codes and invite links, run by an authoritative server
+- Classic rules: roll 6 to leave the yard, exact roll to finish, safe cells, captures and blockades
+- Optional Quick Table mode and house rules
+- Light and dark themes, sound effects, music and haptics
+- Statistics and match history saved on the device
+- In-app update check against GitHub Releases
 
-### Step 1: Open in Android Studio (First Sync)
-1. Extract `LudoTableAndroid.zip` (e.g., `C:\Projects\LudoTableAndroid`).
-2. Open **Android Studio** -> **Open** -> select the `LudoTableAndroid` folder.
-3. Let Gradle Sync finish (Android Studio downloads Gradle `8.13` and generates `gradlew.bat` / `gradle-wrapper.jar` if you want CLI builds).
-4. Set **File -> Settings -> Build, Execution, Deployment -> Build Tools -> Gradle -> Gradle JDK** to **JDK 17** (`jbr-17`).
-5. Click **Build -> Build Bundle(s) / APK(s) -> Build APK(s)**.
-6. Install the APK from `app\build\outputs\apk\debug\app-debug.apk`.
+Solo and Pass & Play work without an internet connection.
 
-### Step 2: Optional PowerShell Build (after Android Studio creates `gradlew.bat`)
-```powershell
-$env:JAVA_HOME = "C:\Users\dasam\.jdks\jbr-17.0.14"
-$env:Path = "$env:JAVA_HOME\bin;$env:Path"
-cd path\to\LudoTableAndroid
-.\gradlew.bat assembleDebug
-Copy-Item app\build\outputs\apk\debug\app-debug.apk "$HOME\Downloads\LudoTable-v1.0.0.apk"
+## Installation
+
+1. Download the APK from the Releases page.
+2. Open it on your phone.
+3. If Android asks, allow installs from that source.
+
+## Tech stack
+
+| Part | Technology |
+| --- | --- |
+| Android app | Java 17, `AppCompatActivity`, WebView |
+| Game UI and engine | HTML, CSS, JavaScript |
+| Server | Node.js 20+, TypeScript, Express, Socket.IO |
+| SDK | `minSdk` 24, `compileSdk` / `targetSdk` 36 |
+
+## Project structure
+
+```
+app/       Android app (web assets in src/main/assets/www)
+server/    Multiplayer server
+tests/     Game logic checks
 ```
 
-## Run Standalone Logic Tests
+## Build the app
+
+You need Android Studio and JDK 17.
+
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/arunaksha73/LudoX.git
+   ```
+2. Open the folder in Android Studio and let Gradle sync.
+3. Choose **Build > Build APK(s)**.
+
+For a signed release build, provide these in an untracked `keystore.properties` file or as environment variables:
+
+| Property | Environment variable |
+| --- | --- |
+| `storeFile` | `LUDOX_STORE_FILE` |
+| `storePassword` | `LUDOX_STORE_PASSWORD` |
+| `keyAlias` | `LUDOX_KEY_ALIAS` |
+| `keyPassword` | `LUDOX_KEY_PASSWORD` |
+
+To point a debug build at another server, pass `-PLUDOX_SERVER_URL=<url>` to Gradle.
+
+## Run the server
+
+```bash
+cd server
+npm install
+npm run dev     # development
+npm test        # end-to-end tests
+npm run build && npm start   # production
+```
+
+Copy `server/.env.example` for the configuration options. See [DEPLOYMENT.md](DEPLOYMENT.md) for hosting and Android App Links.
+
+## Game logic tests
+
 ```bash
 python tests/ludo_logic_verify.py
 ```
+
+## Author
+
+**Arunaksha Das**: [GitHub](https://github.com/arunaksha73) · [LinkedIn](https://www.linkedin.com/in/arunaksha-das-aa44b03a6) · [Instagram](https://www.instagram.com/guddu.sol/)<img width="1080" height="2951" alt="467197" src="https://github.com/user-attachments/assets/7a777396-a9c2-4030-990a-046fa9a0f0b9" />
+<img width="1080" height="2206" alt="467195" src="https://github.com/user-attachments/assets/f3e5776e-7464-4beb-90db-2491a8cf8ee5" />
+<img width="1080" height="2206" alt="467457" src="https://github.com/user-attachments/assets/ce394478-f22a-46d1-806b-deeced1941f8" />
