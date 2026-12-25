@@ -279,6 +279,7 @@ public class MainActivity extends AppCompatActivity {
             webView.evaluateJavascript("if (window.LudoApp && window.LudoApp.onResume) window.LudoApp.onResume();", null);
         }
         applySystemTheme(currentDark);
+        UpdateChecker.onResume(this);
     }
 
     @Override

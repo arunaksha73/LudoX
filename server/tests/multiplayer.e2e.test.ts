@@ -258,7 +258,111 @@ describe('Rooms, Validation, Ready/Start & Authoritative Gameplay', () => {
     }
     const start4 = await c[0].emitAck('room:start');
     assert.equal(start4.ok, true);
-    assert.equal((start4.room as PublicRoomView).players.length, 4);
+    const room4 = start4.room as PublicRoomView;
+    assert.equal(room4.players.length, 4);
+    assert.deepEqual(
+      room4.players.map((p) => ({ color: p.color, seatIndex: p.seatIndex })),
+      [
+        { color: 'red', seatIndex: 0 },
+        { color: 'green', seatIndex: 1 },
+        { color: 'yellow', seatIndex: 2 },
+        { color: 'blue', seatIndex: 3 },
+      ]
+    );
     c.forEach((x) => x.socket.disconnect());
+  });
+
+  it('seats 2 players diagonally opposite in 2P, 3P, and 4P rooms and preserves seats on leave/reconnect', async () => {
+    const a = await connectClient('HostSeat');
+    const b = await connectClient('GuestSeat');
+    const c = await connectClient('ThirdSeat');
+
+    // 1. 2P room: red (0) vs yellow (2) diagonally opposite, identical on both clients
+    const cr2 = await a.emitAck('room:create', { maxPlayers: 2 });
+    const code2 = String(cr2.roomCode);
+    const bStateP = new Promise<PublicRoomView>((resolve) => {
+      a.socket.once('room:state', (v: PublicRoomView) => resolve(v));
+    });
+    const j2 = await b.emitAck('room:join', { roomCode: code2 });
+    const aView2 = await bStateP;
+    const bView2 = j2.room as PublicRoomView;
+    const expected2 = [
+      { playerId: a.playerId, color: 'red', seatIndex: 0 },
+      { playerId: b.playerId, color: 'yellow', seatIndex: 2 },
+    ];
+    assert.deepEqual(
+      aView2.players.map((p) => ({ playerId: p.playerId, color: p.color, seatIndex: p.seatIndex })),
+      expected2
+    );
+    assert.deepEqual(
+      bView2.players.map((p) => ({ playerId: p.playerId, color: p.color, seatIndex: p.seatIndex })),
+      expected2
+    );
+    assert.deepEqual(aView2.turnOrder, [a.playerId, b.playerId]);
+
+    // Host leaves waiting room -> remaining guest stays yellow (2), new joiner takes red (0) opposite
+    await a.emitAck('room:leave');
+    const jReplacement = await c.emitAck('room:join', { roomCode: code2 });
+    assert.deepEqual(
+      (jReplacement.room as PublicRoomView).players.map((p) => ({ playerId: p.playerId, color: p.color, seatIndex: p.seatIndex })),
+      [
+        { playerId: c.playerId, color: 'red', seatIndex: 0 },
+        { playerId: b.playerId, color: 'yellow', seatIndex: 2 },
+      ]
+    );
+    await c.emitAck('room:leave');
+    await b.emitAck('room:leave');
+
+    // 2. Default 4P Private Room started with only 2 players -> STILL red (0) opposite yellow (2)!
+    const cr4 = await a.emitAck('room:create', { maxPlayers: 4 });
+    const code4 = String(cr4.roomCode);
+    await b.emitAck('room:join', { roomCode: code4 });
+    await b.emitAck('room:ready', { ready: true });
+    const start2in4 = await a.emitAck('room:start');
+    assert.equal(start2in4.ok, true);
+    const r2in4 = start2in4.room as PublicRoomView;
+    assert.deepEqual(
+      r2in4.players.map((p) => ({ playerId: p.playerId, color: p.color, seatIndex: p.seatIndex })),
+      expected2
+    );
+
+    // Reconnect mid-match preserves exact color & seatIndex
+    b.socket.disconnect();
+    await new Promise((r) => setTimeout(r, 80));
+    const bReconn = await connectClient('GuestSeat', { playerId: b.playerId, reconnectToken: b.token });
+    const rec = await bReconn.emitAck('room:reconnect', {
+      roomCode: code4,
+      playerId: b.playerId,
+      reconnectToken: b.token,
+    });
+    assert.equal(rec.ok, true);
+    assert.deepEqual(
+      (rec.room as PublicRoomView).players.map((p) => ({ playerId: p.playerId, color: p.color, seatIndex: p.seatIndex })),
+      expected2
+    );
+
+    // 3. 3P room with 3 players -> sorted clockwise red (0), green (1), yellow (2)
+    await a.emitAck('room:leave');
+    await bReconn.emitAck('room:leave');
+    const cr3 = await a.emitAck('room:create', { maxPlayers: 3 });
+    const code3 = String(cr3.roomCode);
+    await bReconn.emitAck('room:join', { roomCode: code3 });
+    await c.emitAck('room:join', { roomCode: code3 });
+    await bReconn.emitAck('room:ready', { ready: true });
+    await c.emitAck('room:ready', { ready: true });
+    const s3 = await a.emitAck('room:start');
+    assert.equal(s3.ok, true);
+    assert.deepEqual(
+      (s3.room as PublicRoomView).players.map((p) => ({ color: p.color, seatIndex: p.seatIndex })),
+      [
+        { color: 'red', seatIndex: 0 },
+        { color: 'green', seatIndex: 1 },
+        { color: 'yellow', seatIndex: 2 },
+      ]
+    );
+
+    a.socket.disconnect();
+    bReconn.socket.disconnect();
+    c.socket.disconnect();
   });
 });

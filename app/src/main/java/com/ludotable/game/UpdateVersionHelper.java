@@ -7,14 +7,17 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Pure Java helpers for GitHub Release semantic version comparison,
- * asset selection, HTTPS URL validation, and release-note formatting.
- * Kept free of Android framework dependencies so it can be unit-tested on any JVM.
+ * Pure Java helpers for GitHub Release versionCode / semantic version comparison,
+ * LudoX.apk asset selection, HTTPS URL validation, SHA-256 parsing, force-update
+ * flag detection, and release-note formatting.
+ * Free of Android framework dependencies so it can be unit-tested on any JVM.
  */
 final class UpdateVersionHelper {
 
     static final String DEFAULT_NOTES =
         "Bug fixes, performance improvements, and gameplay polish.";
+
+    static final String PREFERRED_APK_NAME = "LudoX.apk";
 
     private static final int MAX_NOTES_LENGTH = 2000;
 
@@ -23,24 +26,52 @@ final class UpdateVersionHelper {
         "^[vV]?(\\d{1,9})(?:\\.(\\d{1,9})(?:\\.(\\d{1,9}))?)?(?:-([0-9A-Za-z.-]+))?(?:\\+([0-9A-Za-z.-]+))?$"
     );
 
+    // Optional explicit versionCode metadata in release notes or title, e.g. "versionCode: 2" or "build 2"
+    private static final Pattern VERSION_CODE_PATTERN = Pattern.compile(
+        "(?i)(?:version[_\\s-]?code|vc)\\s*[:=]?\\s*(\\d{1,9})|\\(\\s*build\\s*[:#]?\\s*(\\d{1,9})\\s*\\)"
+    );
+
+    // Explicit opt-in flag only; updates are optional by default
+    private static final Pattern FORCE_UPDATE_PATTERN = Pattern.compile(
+        "(?i)\\[\\s*force[-_\\s]?update\\s*\\]"
+    );
+
     static final class AssetCandidate {
         final String name;
         final String contentType;
         final String downloadUrl;
+        final long sizeBytes;
+        final String digest;
 
         AssetCandidate(String name, String contentType, String downloadUrl) {
+            this(name, contentType, downloadUrl, -1L, "");
+        }
+
+        AssetCandidate(String name, String contentType, String downloadUrl, long sizeBytes, String digest) {
             this.name = name == null ? "" : name.trim();
             this.contentType = contentType == null ? "" : contentType.trim();
             this.downloadUrl = downloadUrl == null ? "" : downloadUrl.trim();
+            this.sizeBytes = sizeBytes;
+            this.digest = digest == null ? "" : digest.trim();
+        }
+    }
+
+    static final class SelectedAsset {
+        final String name;
+        final String downloadUrl;
+        final long sizeBytes;
+        final String expectedSha256Hex; // lowercase 64-hex or null if absent
+
+        SelectedAsset(String name, String downloadUrl, long sizeBytes, String expectedSha256Hex) {
+            this.name = name;
+            this.downloadUrl = downloadUrl;
+            this.sizeBytes = sizeBytes;
+            this.expectedSha256Hex = expectedSha256Hex;
         }
     }
 
     private UpdateVersionHelper() {}
 
-    /**
-     * Parses MAJOR.MINOR.PATCH from a tag or versionName string.
-     * Returns null if malformed or negative/overflowing.
-     */
     static long[] parseSemVer(String raw) {
         if (raw == null) return null;
         String trimmed = raw.trim();
@@ -64,10 +95,6 @@ final class UpdateVersionHelper {
         return m.matches() && m.group(4) != null && !m.group(4).isEmpty();
     }
 
-    /**
-     * Returns > 0 if remoteTag > installedVersion, 0 if equal, < 0 if older.
-     * Returns null if either version is invalid.
-     */
     static Integer compareVersions(String remoteTag, String installedVersion) {
         long[] remote = parseSemVer(remoteTag);
         long[] local = parseSemVer(installedVersion);
@@ -79,10 +106,28 @@ final class UpdateVersionHelper {
         return 0;
     }
 
-    /**
-     * True only when the release is published, stable (non-draft, non-prerelease),
-     * has a valid semantic version tag, and is strictly newer than the installed version.
-     */
+    static Long extractVersionCode(String releaseName, String releaseBody) {
+        String[] sources = {releaseBody, releaseName};
+        for (String src : sources) {
+            if (src == null || src.isEmpty()) continue;
+            Matcher m = VERSION_CODE_PATTERN.matcher(src);
+            if (m.find()) {
+                String g = m.group(1) != null ? m.group(1) : m.group(2);
+                try {
+                    long code = Long.parseLong(g);
+                    if (code > 0) return code;
+                } catch (NumberFormatException ignored) {
+                    // Continue scanning
+                }
+            }
+        }
+        return null;
+    }
+
+    static boolean isForceUpdate(String releaseBody) {
+        return releaseBody != null && FORCE_UPDATE_PATTERN.matcher(releaseBody).find();
+    }
+
     static boolean isNewerStableRelease(
         String remoteTag,
         String installedVersion,
@@ -93,6 +138,36 @@ final class UpdateVersionHelper {
         if (isPrereleaseTag(remoteTag)) return false;
         Integer cmp = compareVersions(remoteTag, installedVersion);
         return cmp != null && cmp > 0;
+    }
+
+    /**
+     * Compares installed versionCode & versionName against the GitHub release.
+     * - Ignores drafts, prereleases, and prerelease-suffixed tags.
+     * - Uses numeric versionCode comparison when release explicitly specifies one
+     *   (never allows downgrades).
+     * - Falls back cleanly to semantic version comparison when no versionCode is embedded.
+     */
+    static boolean isUpdateAvailable(
+        String remoteTag,
+        String releaseName,
+        String releaseBody,
+        String installedVersionName,
+        long installedVersionCode,
+        boolean isDraft,
+        boolean isPrerelease
+    ) {
+        if (isDraft || isPrerelease || isPrereleaseTag(remoteTag)) {
+            return false;
+        }
+        Long remoteCode = extractVersionCode(releaseName, releaseBody);
+        if (remoteCode != null && remoteCode > 0 && installedVersionCode > 0) {
+            if (remoteCode < installedVersionCode) return false;
+            if (remoteCode > installedVersionCode) return true;
+            // Same versionCode: allow update only if semver is strictly newer
+            Integer cmp = compareVersions(remoteTag, installedVersionName);
+            return cmp != null && cmp > 0;
+        }
+        return isNewerStableRelease(remoteTag, installedVersionName, false, false);
     }
 
     static String formatVersionBadge(String version) {
@@ -128,13 +203,18 @@ final class UpdateVersionHelper {
         }
     }
 
-    /**
-     * Picks the best trusted HTTPS .apk asset URL from GitHub Release assets.
-     * Prefers non-debug release APKs matching "ludox" when multiple APKs are attached.
-     */
-    static String selectBestApkUrl(List<AssetCandidate> assets) {
+    static String parseSha256Digest(String digest) {
+        if (digest == null) return null;
+        String s = digest.trim().toLowerCase(Locale.ROOT);
+        if (s.startsWith("sha256:")) {
+            s = s.substring("sha256:".length()).trim();
+        }
+        return s.matches("^[0-9a-f]{64}$") ? s : null;
+    }
+
+    static SelectedAsset selectBestApkAsset(List<AssetCandidate> assets) {
         if (assets == null || assets.isEmpty()) return null;
-        String bestUrl = null;
+        AssetCandidate best = null;
         int bestScore = Integer.MIN_VALUE;
 
         for (AssetCandidate asset : assets) {
@@ -153,22 +233,45 @@ final class UpdateVersionHelper {
             if (!isApk) continue;
 
             int score = 10;
-            if (lowerName.contains("ludox")) score += 5;
+            if (asset.name.equalsIgnoreCase(PREFERRED_APK_NAME)) score += 100;
+            else if (lowerName.contains("ludox")) score += 5;
             if (lowerName.contains("release")) score += 4;
             if (lowerName.contains("universal")) score += 2;
             if (lowerName.contains("debug") || lowerName.contains("unsigned")) score -= 6;
 
             if (score > bestScore) {
                 bestScore = score;
-                bestUrl = asset.downloadUrl;
+                best = asset;
             }
         }
-        return bestUrl;
+        if (best == null) return null;
+        return new SelectedAsset(
+            best.name,
+            best.downloadUrl,
+            best.sizeBytes,
+            parseSha256Digest(best.digest)
+        );
+    }
+
+    static String selectBestApkUrl(List<AssetCandidate> assets) {
+        SelectedAsset asset = selectBestApkAsset(assets);
+        return asset != null ? asset.downloadUrl : null;
+    }
+
+    static String formatBytes(long bytes) {
+        if (bytes <= 0) return "0 KB";
+        if (bytes < 1024L * 1024L) {
+            return String.format(Locale.US, "%d KB", Math.max(1L, Math.round(bytes / 1024.0)));
+        }
+        return String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0));
     }
 
     static String formatReleaseNotes(String rawBody) {
         if (rawBody == null) return DEFAULT_NOTES;
-        String text = rawBody.replace("\r\n", "\n").replace('\r', '\n').trim();
+        String text = FORCE_UPDATE_PATTERN.matcher(rawBody).replaceAll("")
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .trim();
         if (text.isEmpty()) return DEFAULT_NOTES;
 
         String[] lines = text.split("\n");
@@ -186,15 +289,12 @@ final class UpdateVersionHelper {
             }
             lastWasBlank = false;
 
-            // Strip markdown heading hashes
             if (line.startsWith("#")) {
                 line = line.replaceFirst("^#+\\s*", "");
             }
-            // Convert markdown bullets into clean typographic bullets
             if (line.startsWith("- ") || line.startsWith("* ")) {
                 line = "\u2022 " + line.substring(2).trim();
             }
-            // Strip simple inline bold/code markers
             line = line.replace("**", "").replace("`", "");
 
             if (out.length() > 0) {

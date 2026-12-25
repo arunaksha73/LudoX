@@ -4,6 +4,22 @@ import path from 'node:path';
 import { COLORS, DEFAULT_RULES, getCurrentPlayer, getLegalMoves, } from './engine.js';
 const VALID_AVATARS = new Set(['crown', 'pets', 'star', 'bolt', 'sports_esports']);
 const ROOM_CODE_REGEX = /^\d{6}$/;
+/**
+ * Canonical clockwise corner indices matching app/src/main/assets/www/app.js:
+ * - red    (0): top-left yard,     track startIndex 0
+ * - green  (1): top-right yard,    track startIndex 13
+ * - yellow (2): bottom-right yard, track startIndex 26 (opposite red)
+ * - blue   (3): bottom-left yard,  track startIndex 39 (opposite green)
+ */
+export const CANONICAL_SEAT_INDEX = {
+    red: 0,
+    green: 1,
+    yellow: 2,
+    blue: 3,
+};
+// Always seat the first two players diagonally opposite (red & yellow),
+// even inside a 3P/4P room that starts with only 2 players.
+const SEAT_JOIN_ORDER = ['red', 'yellow', 'green', 'blue'];
 export function isValidRoomCode(raw) {
     return typeof raw === 'string' && ROOM_CODE_REGEX.test(raw.trim());
 }
@@ -157,25 +173,18 @@ export class RoomStore {
             usedColors.add(p.color);
             usedSeats.add(p.seatIndex);
         }
-        // For 2-player rooms, place second player opposite (yellow) for classic feel
-        const preferredOrder = room.maxPlayers === 2
-            ? ['red', 'yellow', 'green', 'blue']
-            : ['red', 'green', 'yellow', 'blue'];
-        let color = 'blue';
-        for (const c of preferredOrder) {
-            if (!usedColors.has(c)) {
-                color = c;
-                break;
+        for (const c of SEAT_JOIN_ORDER) {
+            const idx = CANONICAL_SEAT_INDEX[c];
+            if (!usedColors.has(c) && !usedSeats.has(idx)) {
+                return { color: c, seatIndex: idx };
             }
         }
-        let seatIndex = 0;
-        for (let i = 0; i < 4; i++) {
-            if (!usedSeats.has(i)) {
-                seatIndex = i;
-                break;
-            }
-        }
-        return { color, seatIndex };
+        throw new Error('All board seats are occupied.');
+    }
+    syncTurnOrder(room) {
+        room.turnOrder = Array.from(room.players.values())
+            .sort((a, b) => a.seatIndex - b.seatIndex)
+            .map((p) => p.playerId);
     }
     initializeGameState(room) {
         const ordered = Array.from(room.players.values()).sort((a, b) => a.seatIndex - b.seatIndex);
@@ -246,12 +255,7 @@ export class RoomStore {
         };
     }
     toPublicView(room) {
-        const orderedIds = room.turnOrder.length > 0
-            ? room.turnOrder.filter((id) => room.players.has(id))
-            : Array.from(room.players.keys());
-        const ordered = orderedIds
-            .map((id) => room.players.get(id))
-            .filter(Boolean);
+        const ordered = Array.from(room.players.values()).sort((a, b) => a.seatIndex - b.seatIndex);
         const game = room.game;
         const players = ordered.map((p) => {
             const gp = game?.players.find((g) => g.playerId === p.playerId);

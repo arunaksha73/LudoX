@@ -1206,22 +1206,37 @@
     return !!myId && onlineRoom.currentTurn === myId;
   }
 
+  const SEAT_INDEX_BY_COLOR = { red: 0, green: 1, yellow: 2, blue: 3 };
+
+  function sortPlayersByServerSeat(list) {
+    return list.slice().sort((a, b) => {
+      const sa = Number.isInteger(a.seatIndex) ? a.seatIndex : (SEAT_INDEX_BY_COLOR[a.color] ?? 99);
+      const sb = Number.isInteger(b.seatIndex) ? b.seatIndex : (SEAT_INDEX_BY_COLOR[b.color] ?? 99);
+      return sa - sb;
+    });
+  }
+
   function roomToMatch(room) {
     const rawPlayers = Array.isArray(room && room.players) ? room.players : [];
-    const players = rawPlayers.map((p) => ({
-      uid: p.playerId,
-      color: p.color || 'red',
-      name: (p.name || 'Player').slice(0, 16),
-      role: 'Human',
-      avatar: p.avatar || 'crown',
-      difficulty: 'Medium',
-      pawns: Array.isArray(p.tokens) && p.tokens.length === 4 ? p.tokens.map((v) => Number(v)) : [-1, -1, -1, -1],
-      captures: Number(p.captures) || 0,
-      online: p.connected !== false,
-      departed: !!p.departed,
-      ready: !!p.ready,
-      lastSeen: Number(p.lastSeen) || 0
-    }));
+    const mapped = rawPlayers.map((p) => {
+      const color = SEAT_INDEX_BY_COLOR[p.color] !== undefined ? p.color : 'red';
+      return {
+        uid: p.playerId,
+        color,
+        seatIndex: Number.isInteger(p.seatIndex) ? p.seatIndex : SEAT_INDEX_BY_COLOR[color],
+        name: (p.name || 'Player').slice(0, 16),
+        role: 'Human',
+        avatar: p.avatar || 'crown',
+        difficulty: 'Medium',
+        pawns: Array.isArray(p.tokens) && p.tokens.length === 4 ? p.tokens.map((v) => Number(v)) : [-1, -1, -1, -1],
+        captures: Number(p.captures) || 0,
+        online: p.connected !== false,
+        departed: !!p.departed,
+        ready: !!p.ready,
+        lastSeen: Number(p.lastSeen) || 0
+      };
+    });
+    const players = sortPlayersByServerSeat(mapped);
 
     const curIdx = Math.max(0, players.findIndex((p) => p.uid === room.currentTurn));
     const winner = room.winnerId ? players.find((p) => p.uid === room.winnerId) : null;
@@ -1402,7 +1417,7 @@
     $('online-room-code').textContent = code;
     $('online-invite-url').textContent = inviteUrl;
 
-    const players = Array.isArray(onlineRoom.players) ? onlineRoom.players : [];
+    const players = sortPlayersByServerSeat(Array.isArray(onlineRoom.players) ? onlineRoom.players : []);
     const maxP = Number(onlineRoom.maxPlayers) || 4;
     $('online-players-count').textContent = `${players.length} / ${maxP}`;
 
@@ -2848,6 +2863,15 @@
     });
     $('about-close-btn').addEventListener('click', () => { A.play('tap'); $('modal-about').hidden = true; });
     $('modal-about').addEventListener('click', (e) => { if (e.target === $('modal-about')) $('modal-about').hidden = true; });
+    $('about-check-update-btn').addEventListener('click', () => {
+      A.play('tap');
+      haptic('tap');
+      if (window.AndroidBridge && typeof window.AndroidBridge.checkForUpdates === 'function') {
+        window.AndroidBridge.checkForUpdates();
+      } else {
+        showToast('In-app updates are available in the LudoX Android APK.');
+      }
+    });
 
     // Lobby
     $('lobby-back-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen('home-menu'); });

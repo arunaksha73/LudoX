@@ -351,7 +351,7 @@ export function createLudoServer(options) {
                 reconnectDeadline: null,
                 lastSeen: now,
             });
-            room.turnOrder.push(session.playerId);
+            store.syncTurnOrder(room);
             session.activeRoomCode = room.roomCode;
             room.updatedAt = now;
             room.expiresAt = now + config.roomTtlMs;
@@ -697,12 +697,12 @@ export function createLudoServer(options) {
                     reconnectDeadline: null,
                     lastSeen: Date.now(),
                 });
-                room.turnOrder.push(s.playerId);
                 s.activeRoomCode = room.roomCode;
                 const sock = io.sockets.sockets.get(entry.socketId);
                 if (sock)
                     sock.join(room.roomCode);
             }
+            store.syncTurnOrder(room);
             store.initializeGameState(room);
             const view = store.toPublicView(room);
             io.to(room.roomCode).emit('matchmaking:matched', { room: view });

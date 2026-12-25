@@ -2,15 +2,28 @@
 <resources>
     <string name="app_name">LudoX</string>
     <string name="update_eyebrow">NEW RELEASE</string>
-    <string name="update_title">Update Available!</string>
+    <string name="update_title">Update Available</string>
     <string name="update_subtitle">A newer version of LudoX is ready to install.</string>
     <string name="update_installed_label">INSTALLED</string>
     <string name="update_latest_label">LATEST</string>
     <string name="update_arrow">&#8594;</string>
     <string name="update_whats_new">WHAT\'S NEW</string>
     <string name="update_default_notes">Bug fixes, performance improvements, and gameplay polish.</string>
-    <string name="update_security_note">Verified HTTPS link from github.com/arunaksha73/LudoX</string>
-    <string name="update_download_btn">Download Update</string>
+    <string name="update_security_note">Signed APK from github.com/arunaksha73/LudoX</string>
+    <string name="update_now_btn">Update Now</string>
     <string name="update_later_btn">Later</string>
-    <string name="update_open_error">No browser app found to open the download link.</string>
+    <string name="update_cancel_btn">Cancel</string>
+    <string name="update_downloading_btn">Downloading&#8230;</string>
+    <string name="update_verifying_btn">Verifying&#8230;</string>
+    <string name="update_install_btn">Install Update</string>
+    <string name="update_allow_install_btn">Allow &amp; Install</string>
+    <string name="update_retry_btn">Retry Download</string>
+    <string name="update_open_page_btn">Open Release Page</string>
+    <string name="update_preparing_download">Connecting to GitHub Releases&#8230;</string>
+    <string name="update_open_error">No browser app found to open the release page.</string>
+    <string name="update_checking_toast">Checking for updates&#8230;</string>
+    <string name="update_up_to_date_toast">You\'re on the latest version (%1$s).</string>
+    <string name="update_check_failed_toast">Could not check for updates. Check your connection.</string>
+    <string name="update_allow_sources_hint">Enable &quot;Install unknown apps&quot; for LudoX, then return to install.</string>
+    <string name="update_installer_error">Could not open the Android package installer.</string>
 </resources>

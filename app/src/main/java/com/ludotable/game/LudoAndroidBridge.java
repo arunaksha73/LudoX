@@ -172,6 +172,11 @@ public class LudoAndroidBridge {
     }
 
     @JavascriptInterface
+    public void checkForUpdates() {
+        activity.runOnUiThread(() -> UpdateChecker.checkForUpdateManual(activity));
+    }
+
+    @JavascriptInterface
     public void mpShareInvite(String roomCode, String inviteUrl) {
         if (roomCode == null || roomCode.trim().isEmpty()) return;
         final String message = OnlineConfig.buildShareMessage(roomCode, inviteUrl);
