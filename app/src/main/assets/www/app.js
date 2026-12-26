@@ -233,6 +233,18 @@
     document.documentElement.style.setProperty('--anim-speed', String(getAnimSpeed()));
   }
 
+  function applyAppVersion() {
+    const el = $('about-version-prefix');
+    if (!el) return;
+    let version = '';
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.getAppVersion === 'function') {
+        version = String(window.AndroidBridge.getAppVersion() || '').trim();
+      }
+    } catch (_) {}
+    el.textContent = version ? `Version ${version} · ` : '';
+  }
+
   function applyCosmetics() {
     const boardScreen = $('screen-active-board');
     if (boardScreen) {
@@ -3840,6 +3852,7 @@
     I.hydrateIcons(document);
     applyTheme(settings.darkTheme);
     applyAnimSpeed();
+    applyAppVersion();
     applyCosmetics();
     if (M) {
       M.setHandlers({

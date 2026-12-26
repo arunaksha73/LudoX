@@ -39,8 +39,8 @@ android {
         applicationId = "com.ludotable.game"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 201
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "ONLINE_SERVER_URL", escapeBuildConfigString(prodServerUrl))

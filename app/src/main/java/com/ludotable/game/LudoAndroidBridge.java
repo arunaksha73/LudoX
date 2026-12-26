@@ -187,6 +187,11 @@ public class LudoAndroidBridge {
     }
 
     @JavascriptInterface
+    public String getAppVersion() {
+        return BuildConfig.VERSION_NAME;
+    }
+
+    @JavascriptInterface
     public void checkForUpdates() {
         activity.runOnUiThread(() -> UpdateChecker.checkForUpdateManual(activity));
     }
