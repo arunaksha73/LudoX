@@ -9,22 +9,26 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -35,7 +39,9 @@ public class MainActivity extends AppCompatActivity {
     private FrameLayout rootContainer;
     private WebView webView;
     private SocketMultiplayerManager multiplayer;
+    private LiveKitVoiceManager voiceManager;
     private ActivityResultLauncher<String> notificationPermissionLauncher;
+    private ActivityResultLauncher<String> micPermissionLauncher;
     private boolean currentDark = false;
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
@@ -46,6 +52,19 @@ public class MainActivity extends AppCompatActivity {
         notificationPermissionLauncher = registerForActivityResult(
             new ActivityResultContracts.RequestPermission(),
             granted -> UpdateChecker.onNotificationPermissionResult(this, Boolean.TRUE.equals(granted))
+        );
+        micPermissionLauncher = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(),
+            granted -> {
+                boolean isGranted = Boolean.TRUE.equals(granted);
+                boolean permanentlyDenied = !isGranted
+                    && voiceManager != null
+                    && voiceManager.wasMicPermissionRequested()
+                    && !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.RECORD_AUDIO);
+                if (voiceManager != null) {
+                    voiceManager.onMicPermissionResult(isGranted, permanentlyDenied);
+                }
+            }
         );
         UpdateNotificationManager.ensureChannel(this);
 
@@ -100,7 +119,13 @@ public class MainActivity extends AppCompatActivity {
         settings.setLoadWithOverviewMode(true);
         settings.setTextZoom(100);
 
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                // Voice chat uses the native LiveKit Android SDK; never grant WebView media capture.
+                if (request != null) request.deny();
+            }
+        });
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -125,7 +150,8 @@ public class MainActivity extends AppCompatActivity {
         });
 
         multiplayer = new SocketMultiplayerManager(this, webView);
-        webView.addJavascriptInterface(new LudoAndroidBridge(this, multiplayer), "AndroidBridge");
+        voiceManager = new LiveKitVoiceManager(this, webView, multiplayer);
+        webView.addJavascriptInterface(new LudoAndroidBridge(this, multiplayer, voiceManager), "AndroidBridge");
         boolean openedFromUpdateNotif = handleUpdateNotificationIntent(getIntent());
         if (!openedFromUpdateNotif) {
             handleDeepLinkIntent(getIntent());
@@ -171,9 +197,38 @@ public class MainActivity extends AppCompatActivity {
 
     public void requestNotificationPermissionOnce() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        if (isFinishing() || isDestroyed()) return;
         if (!UpdateNotificationManager.shouldRequestPermission(this)) return;
         UpdateNotificationManager.markPermissionRequested(this);
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+    }
+
+    public void requestMicrophonePermission() {
+        if (isFinishing() || isDestroyed() || voiceManager == null) return;
+        if (voiceManager.hasMicPermission()) {
+            voiceManager.onMicPermissionResult(true, false);
+            return;
+        }
+        boolean askedBefore = voiceManager.wasMicPermissionRequested();
+        boolean showRationale = ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.RECORD_AUDIO);
+        if (askedBefore && !showRationale) {
+            voiceManager.onMicPermissionResult(false, true);
+            return;
+        }
+        voiceManager.markMicPermissionRequested();
+        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO);
+    }
+
+    public void openAppSettings() {
+        try {
+            Intent intent = new Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getPackageName())
+            );
+            startActivity(intent);
+        } catch (Throwable ignored) {
+            Toast.makeText(this, "Open Android Settings to enable microphone access.", Toast.LENGTH_SHORT).show();
+        }
     }
 
     public boolean isDarkTheme() {
@@ -239,6 +294,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        if (voiceManager != null) {
+            voiceManager.onPause();
+        }
         if (getWindow() != null) {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
@@ -317,6 +375,9 @@ public class MainActivity extends AppCompatActivity {
         if (multiplayer != null) {
             multiplayer.onResume();
         }
+        if (voiceManager != null) {
+            voiceManager.onResume();
+        }
         if (webView != null) {
             webView.onResume();
             webView.evaluateJavascript("if (window.LudoApp && window.LudoApp.onResume) window.LudoApp.onResume();", null);
@@ -328,6 +389,10 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         UpdateChecker.dismissActiveDialog();
+        if (voiceManager != null) {
+            voiceManager.destroy();
+            voiceManager = null;
+        }
         if (multiplayer != null) {
             multiplayer.destroy();
             multiplayer = null;

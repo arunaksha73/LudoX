@@ -2,6 +2,7 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.android")
 }
 
 val prodServerUrl = "https://ludox-server-5ey5.onrender.com"
@@ -93,12 +94,21 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
 dependencies {
-    implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))
+    implementation(platform("org.jetbrains.kotlin:kotlin-bom:2.1.21"))
     implementation("androidx.appcompat:appcompat:1.7.1")
 
     // Authoritative Socket.IO client (native Java, keeps WebView setBlockNetworkLoads(true))
     implementation("io.socket:socket.io-client:2.1.2") {
         exclude(group = "org.json", module = "json")
     }
+
+    // Native LiveKit Cloud voice chat SDK (keeps WebView setBlockNetworkLoads(true))
+    implementation("io.livekit:livekit-android:2.32.0")
 }

@@ -24,7 +24,8 @@
   let listeners = {
     onConnectionChange: null,
     onEvent: null,
-    onDeepLink: null
+    onDeepLink: null,
+    onVoiceEvent: null
   };
 
   // Browser Socket.IO v4 WebSocket fallback state (never used inside Android APK)
@@ -713,6 +714,104 @@
     return promise;
   }
 
+  function sendChatMessage(text) {
+    const clean = String(text || '');
+    const promise = enqueue('chat_send');
+    if (hasSocketBridge()) {
+      if (typeof window.AndroidBridge.mpSendChatMessage === 'function') {
+        window.AndroidBridge.mpSendChatMessage(clean);
+      } else {
+        settle('chat_send', false, { ok: false, error: 'Chat requires an updated app version.' });
+      }
+    } else {
+      wsQueueOrEmit('chat:send', 'chat_send', { text: clean });
+    }
+    return promise;
+  }
+
+  function requestChatHistory() {
+    const promise = enqueue('chat_history');
+    if (hasSocketBridge()) {
+      if (typeof window.AndroidBridge.mpRequestChatHistory === 'function') {
+        window.AndroidBridge.mpRequestChatHistory();
+      } else {
+        settle('chat_history', false, { ok: false, error: 'Chat requires an updated app version.' });
+      }
+    } else {
+      wsQueueOrEmit('chat:history:request', 'chat_history', {});
+    }
+    return promise;
+  }
+
+  function hasVoiceBridge() {
+    return typeof window.AndroidBridge === 'object' &&
+      window.AndroidBridge !== null &&
+      typeof window.AndroidBridge.voiceToggleMic === 'function';
+  }
+
+  function voicePrepareRoom(roomCode) {
+    try {
+      if (hasVoiceBridge() && typeof window.AndroidBridge.voicePrepareRoom === 'function') {
+        window.AndroidBridge.voicePrepareRoom(String(roomCode || '').trim());
+      }
+    } catch (_) {}
+  }
+
+  function voiceToggleMic(roomCode) {
+    if (!hasVoiceBridge()) {
+      if (typeof listeners.onVoiceEvent === 'function') {
+        listeners.onVoiceEvent('state', {
+          roomCode: String(roomCode || '').trim(),
+          state: 'error',
+          micEnabled: false,
+          muted: true,
+          error: 'Voice chat is available in the LudoX Android app.',
+          participants: {}
+        });
+      }
+      return false;
+    }
+    try {
+      window.AndroidBridge.voiceToggleMic(String(roomCode || '').trim());
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function voiceSetMuted(muted) {
+    try {
+      if (hasVoiceBridge() && typeof window.AndroidBridge.voiceSetMuted === 'function') {
+        window.AndroidBridge.voiceSetMuted(!!muted);
+      }
+    } catch (_) {}
+  }
+
+  function voiceLeaveRoom() {
+    try {
+      if (hasVoiceBridge() && typeof window.AndroidBridge.voiceLeaveRoom === 'function') {
+        window.AndroidBridge.voiceLeaveRoom();
+      }
+    } catch (_) {}
+  }
+
+  function voiceOpenAppSettings() {
+    try {
+      if (hasVoiceBridge() && typeof window.AndroidBridge.voiceOpenAppSettings === 'function') {
+        window.AndroidBridge.voiceOpenAppSettings();
+      }
+    } catch (_) {}
+  }
+
+  function voiceGetState() {
+    try {
+      if (hasVoiceBridge() && typeof window.AndroidBridge.voiceGetStateJson === 'function') {
+        return JSON.parse(window.AndroidBridge.voiceGetStateJson() || '{}');
+      }
+    } catch (_) {}
+    return { state: 'off', micEnabled: false, muted: true, error: '', participants: {} };
+  }
+
   function joinMatchmaking(name, avatar, targetPlayers, rules) {
     const cleanName = saveLocalName(name || getLocalName() || 'Player') || 'Player';
     const promise = enqueue('mm_join');
@@ -827,6 +926,18 @@
     }
   }
 
+  function _onVoiceEvent(eventName, rawJson) {
+    let data = {};
+    try {
+      data = rawJson ? JSON.parse(rawJson) : {};
+    } catch (_) {
+      data = {};
+    }
+    if (typeof listeners.onVoiceEvent === 'function') {
+      listeners.onVoiceEvent(eventName || 'state', data);
+    }
+  }
+
   window.LudoMultiplayer = {
     isAvailable,
     getTransport,
@@ -854,6 +965,15 @@
     rollDice,
     movePawn,
     sendReaction,
+    sendChatMessage,
+    requestChatHistory,
+    hasVoiceBridge,
+    voicePrepareRoom,
+    voiceToggleMic,
+    voiceSetMuted,
+    voiceLeaveRoom,
+    voiceOpenAppSettings,
+    voiceGetState,
     joinMatchmaking,
     cancelMatchmaking,
     consumePendingInvite,
@@ -864,6 +984,7 @@
     _onConnectionChange,
     _onEvent,
     _onActionResult,
-    _onDeepLink
+    _onDeepLink,
+    _onVoiceEvent
   };
 })();

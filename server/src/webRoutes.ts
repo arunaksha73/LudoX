@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from 'express';
 import type { ServerConfig } from './config.js';
+import { generateLiveKitParticipantToken, isLiveKitConfigured } from './livekit.js';
 import type { Matchmaker } from './matchmaker.js';
 import type { RateLimiter } from './rateLimit.js';
 import { isValidRoomCode, type RoomStore } from './roomStore.js';
@@ -77,6 +78,77 @@ export function registerWebRoutes(
       return;
     }
     res.json(summary);
+  });
+
+  // Authenticated LiveKit Cloud voice token endpoint (room-isolated & membership-checked)
+  app.post('/api/livekit/token', async (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (!limiter.allow(`http:livekit:ip:${ip}`, { max: 20, windowMs: 60_000 })) {
+      res.status(429).json({ error: 'Too many token requests. Please wait a moment.' });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const rawCode = typeof body.roomCode === 'string' ? body.roomCode.trim() : '';
+    const playerId = typeof body.playerId === 'string' ? body.playerId.trim() : '';
+    const reconnectToken = typeof body.reconnectToken === 'string' ? body.reconnectToken.trim() : '';
+
+    if (!isValidRoomCode(rawCode)) {
+      res.status(400).json({ error: 'Valid 6-digit room code is required.' });
+      return;
+    }
+    if (!playerId || !reconnectToken) {
+      res.status(401).json({ error: 'Authentication credentials are required.' });
+      return;
+    }
+
+    const session = store.verifyToken(playerId, reconnectToken);
+    if (!session) {
+      res.status(401).json({ error: 'Invalid or expired player session.' });
+      return;
+    }
+
+    if (!limiter.allow(`http:livekit:player:${session.playerId}`, { max: 12, windowMs: 60_000 })) {
+      res.status(429).json({ error: 'Too many token requests. Please slow down.' });
+      return;
+    }
+
+    const room = store.rooms.get(rawCode);
+    if (!room || Date.now() >= room.expiresAt) {
+      res.status(404).json({ error: 'Room not found or expired.' });
+      return;
+    }
+    if (room.status === 'finished') {
+      res.status(403).json({ error: 'Voice chat is closed because this match has finished.' });
+      return;
+    }
+    const roomPlayer = room.players.get(session.playerId);
+    if (!roomPlayer || roomPlayer.departed) {
+      res.status(403).json({ error: 'You are not an active member of this room.' });
+      return;
+    }
+
+    if (!isLiveKitConfigured(config)) {
+      res.status(503).json({ error: 'Voice chat is not configured on this server.' });
+      return;
+    }
+
+    try {
+      const result = await generateLiveKitParticipantToken({
+        config,
+        roomCode: room.roomCode,
+        playerId: session.playerId,
+        playerName: roomPlayer.name,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        serverUrl: result.serverUrl,
+        token: result.token,
+      });
+    } catch {
+      console.error('[LudoX Server] LiveKit token generation failed.');
+      res.status(500).json({ error: 'Failed to generate voice chat token.' });
+    }
   });
 
   // WhatsApp shareable invitation link + APK fallback landing page

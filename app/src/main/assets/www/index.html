@@ -547,6 +547,59 @@
           <span>Roll Dice</span>
         </button>
       </footer>
+
+      <!-- Online Voice & Room Chat Controls (hidden in offline modes) -->
+      <div id="online-comms-bar" class="online-comms-bar" hidden>
+        <div class="voice-control-group">
+          <button id="voice-mic-btn" type="button" class="comms-btn voice-mic-btn is-off pressable" aria-label="Enable microphone" aria-pressed="false">
+            <span id="voice-mic-icon" data-icon="mic_off" class="icon" style="width:20px;height:20px;"></span>
+            <span id="voice-mic-label" class="comms-btn__label">Mic Off</span>
+          </button>
+          <button id="voice-settings-btn" type="button" class="voice-settings-btn pressable" hidden>Settings</button>
+        </div>
+
+        <button id="chat-toggle-btn" type="button" class="comms-btn chat-toggle-btn pressable" aria-label="Open room chat" aria-expanded="false" aria-controls="chat-panel">
+          <span data-icon="chat" class="icon" style="width:20px;height:20px;"></span>
+          <span class="comms-btn__label">Chat</span>
+          <span id="chat-unread-badge" class="chat-unread-badge tabular-nums" hidden>0</span>
+        </button>
+      </div>
+
+      <!-- Online Room Chat Overlay (positioned cleanly above board & dice) -->
+      <div id="chat-panel" class="chat-panel" hidden role="dialog" aria-modal="false" aria-labelledby="chat-panel-title">
+        <div class="chat-panel__header">
+          <div class="flex items-center gap-xs min-w-0">
+            <span id="chat-conn-dot" class="online-status-dot is-online" aria-hidden="true"></span>
+            <h2 id="chat-panel-title" class="font-headline text-title-md" style="margin:0;">Room Chat</h2>
+            <span id="chat-room-label" class="font-mono text-mono-sm text-muted"></span>
+          </div>
+          <button id="chat-close-btn" type="button" class="btn-close" aria-label="Close room chat">
+            <span data-icon="close" class="icon" style="width:18px;height:18px;"></span>
+          </button>
+        </div>
+
+        <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-relevant="additions">
+          <div id="chat-empty-state" class="chat-empty-state">No messages yet. Say hello to the table!</div>
+        </div>
+
+        <div id="chat-error-banner" class="chat-error-banner" role="alert" hidden></div>
+
+        <div class="chat-emoji-bar" aria-label="Quick emojis">
+          <button type="button" class="chat-emoji-btn pressable" data-chat-emoji="👍" aria-label="Insert thumbs up">👍</button>
+          <button type="button" class="chat-emoji-btn pressable" data-chat-emoji="😂" aria-label="Insert laugh">😂</button>
+          <button type="button" class="chat-emoji-btn pressable" data-chat-emoji="🔥" aria-label="Insert fire">🔥</button>
+          <button type="button" class="chat-emoji-btn pressable" data-chat-emoji="🎲" aria-label="Insert dice">🎲</button>
+          <button type="button" class="chat-emoji-btn pressable" data-chat-emoji="GG!" aria-label="Insert GG!">GG</button>
+          <button type="button" class="chat-emoji-btn pressable" data-chat-emoji="🎉" aria-label="Insert party">🎉</button>
+        </div>
+
+        <form id="chat-form" class="chat-form" autocomplete="off">
+          <input id="chat-input" type="text" class="chat-input" maxlength="500" placeholder="Type a message…" aria-label="Chat message" enterkeyhint="send" />
+          <button id="chat-send-btn" type="submit" class="chat-send-btn pressable" aria-label="Send message">
+            <span data-icon="send" class="icon" style="width:18px;height:18px;"></span>
+          </button>
+        </form>
+      </div>
     </section>
 
     <!-- ==================== 5. MATCH RESULTS & REWARDS ==================== -->

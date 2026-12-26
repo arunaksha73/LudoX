@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import cors from 'cors';
 import express from 'express';
@@ -16,10 +17,13 @@ import { Matchmaker } from './matchmaker.js';
 import { RateLimiter } from './rateLimit.js';
 import {
   isValidRoomCode,
+  MAX_ROOM_CHAT_HISTORY,
   RoomStore,
   sanitizeAvatar,
+  sanitizeChatText,
   sanitizeName,
   sanitizeRules,
+  type ChatMessage,
   type RoomRecord,
   type SessionRecord,
 } from './roomStore.js';
@@ -813,6 +817,90 @@ export function createLudoServer(options?: {
         ts: Date.now(),
       });
       safeAck(ack, { ok: true, reactionId });
+    });
+
+    // 9c. Room-Isolated Real-Time Text Chat (validated membership, sender, length & rate limit)
+    onSafe('chat:send', (payload: unknown, ack: unknown) => {
+      const failChat = (error: string): void => {
+        socket.emit('chat:error', { error });
+        safeAck(ack, { ok: false, error });
+      };
+      const session = getSession(socket);
+      if (!session || !session.activeRoomCode) {
+        failChat('Join an online room to send messages.');
+        return;
+      }
+      const room = store.rooms.get(session.activeRoomCode);
+      if (!room || Date.now() >= room.expiresAt) {
+        failChat('Room not found or expired.');
+        return;
+      }
+      if (room.status === 'finished') {
+        failChat('Chat is closed because this match has finished.');
+        return;
+      }
+      const player = room.players.get(session.playerId);
+      if (!player || player.departed) {
+        failChat('You are not an active member of this room.');
+        return;
+      }
+      if (!limiter.allow(`chat:send:${session.playerId}`, { max: 5, windowMs: 5_000 })) {
+        failChat('You are sending messages too fast. Please wait a moment.');
+        return;
+      }
+
+      const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+      const checked = sanitizeChatText(p.text);
+      if (!checked.ok) {
+        failChat(checked.error);
+        return;
+      }
+
+      const msg: ChatMessage = {
+        id: crypto.randomUUID(),
+        roomCode: room.roomCode,
+        senderId: session.playerId,
+        senderName: player.name,
+        senderAvatar: player.avatar,
+        text: checked.text,
+        ts: Date.now(),
+      };
+      room.chatMessages.push(msg);
+      if (room.chatMessages.length > MAX_ROOM_CHAT_HISTORY) {
+        room.chatMessages.splice(0, room.chatMessages.length - MAX_ROOM_CHAT_HISTORY);
+      }
+      room.updatedAt = msg.ts;
+      store.saveSnapshot();
+
+      io.to(room.roomCode).emit('chat:message', msg);
+      safeAck(ack, { ok: true, message: msg });
+    });
+
+    onSafe('chat:history:request', (_payload: unknown, ack: unknown) => {
+      const failChat = (error: string): void => {
+        socket.emit('chat:error', { error });
+        safeAck(ack, { ok: false, error });
+      };
+      const session = getSession(socket);
+      if (!session || !session.activeRoomCode) {
+        failChat('Join an online room to view chat history.');
+        return;
+      }
+      const room = store.rooms.get(session.activeRoomCode);
+      if (!room || Date.now() >= room.expiresAt || room.status === 'finished') {
+        failChat('Room chat is unavailable.');
+        return;
+      }
+      const player = room.players.get(session.playerId);
+      if (!player || player.departed) {
+        failChat('You are not an active member of this room.');
+        return;
+      }
+      if (!requireRateLimit(socket, 'chat_history', 10, 30_000, ack)) return;
+
+      const payloadOut = { roomCode: room.roomCode, messages: room.chatMessages };
+      socket.emit('chat:history', payloadOut);
+      safeAck(ack, { ok: true, ...payloadOut });
     });
 
     // 10. Real-Player Quick Matchmaking (ZERO bots)

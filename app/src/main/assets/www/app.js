@@ -176,6 +176,15 @@
   let reactionCooldownUntil = 0;
   let reactionCooldownTimer = null;
   let reactionTrayCloseTimer = null;
+  // Online Voice Chat & Room Messaging state
+  let chatMessages = [];
+  let chatSeenIds = new Set();
+  let chatUnreadCount = 0;
+  let chatPanelOpen = false;
+  let chatSending = false;
+  let voiceState = 'off'; // off | connecting | on | muted | error | permission_denied | permission_permanently_denied
+  let voiceError = '';
+  let voiceParticipants = {}; // playerId -> { micPublished, muted, speaking }
   let onlineMmTarget = 2;
   let onlineCreateMax = 4;
   let pendingDeepLinkCode = '';
@@ -422,7 +431,10 @@
     if (name === 'solo-setup') refreshSoloSetup();
     if (name === 'settings-rules') refreshSettings();
     if (name === 'statistics-history') refreshStats();
-    if (name !== 'active-board') clearAllReactions();
+    if (name !== 'active-board') {
+      clearAllReactions();
+      closeChatPanel();
+    }
 
     window.scrollTo(0, 0);
   }
@@ -1155,6 +1167,7 @@
             <span class="tray-name">${escapeHtml(player.name)}</span>
             ${player.role === 'Bot' ? '<span class="text-label-sm text-muted" style="font-size:10px;">Bot</span>' : ''}
             ${isOnlineGame ? `<span class="tray-online-dot${player.online === false ? ' is-offline' : ''}" aria-label="${player.online === false ? 'Offline' : 'Online'}"></span>` : ''}
+            ${isOnlineGame ? renderTrayVoiceBadgeHtml(player.uid) : ''}
             ${isActive ? `<span class="active-dot bg-ludo-${color}" aria-label="Active turn"></span>` : ''}
           </div>
           <div class="text-label-sm text-muted tabular-nums">${homeCount}/4 Home${isOnlineGame && player.departed ? ' · Left' : (isOnlineGame && player.online === false ? ' · Reconnecting' : '')}</div>
@@ -1444,6 +1457,17 @@
       if (!isOnlineGame) closeReactionTray();
       updateReactionButtonUI();
     }
+    const commsBar = $('online-comms-bar');
+    if (commsBar) {
+      commsBar.hidden = !isOnlineGame;
+      if (isOnlineGame) {
+        updateVoiceUI();
+        updateChatUnreadBadge();
+        updateChatConnUI();
+      } else {
+        closeChatPanel();
+      }
+    }
 
     const perSeat = usesPerSeatDice(activeMatch);
     const boardScreen = $('screen-active-board');
@@ -1509,6 +1533,8 @@
   }
 
   function launchMatch(match) {
+    if (isOnlineGame) M.voiceLeaveRoom();
+    resetCommsState();
     isOnlineGame = false;
     onlineRoom = null;
     stopOnlineTimer();
@@ -1532,6 +1558,8 @@
       showToast('No saved match to continue');
       return;
     }
+    if (isOnlineGame) M.voiceLeaveRoom();
+    resetCommsState();
     isOnlineGame = false;
     onlineRoom = null;
     stopOnlineTimer();
@@ -1657,6 +1685,7 @@
       boardDot.className = `online-status-dot ${conn && netOk ? 'is-online' : 'is-offline'}`;
     }
 
+    updateChatConnUI();
     updateOnlineHubUI();
   }
 
@@ -1862,6 +1891,12 @@
     buildBoardSkeleton();
     showScreen('active-board');
     renderBoardAll();
+    if (M && typeof M.voicePrepareRoom === 'function') {
+      M.voicePrepareRoom(room.roomCode);
+    }
+    if (M && typeof M.requestChatHistory === 'function') {
+      M.requestChatHistory().catch(() => {});
+    }
     if (isMyOnlineTurn() && activeMatch.phase === 'MOVING') {
       maybeAutoMoveSingle();
     }
@@ -2058,6 +2093,282 @@
     }
   }
 
+  // ---------- Online Voice Chat & Room Messaging ----------
+  function renderTrayVoiceBadgeHtml(playerId) {
+    if (!playerId) return '';
+    const info = voiceParticipants && voiceParticipants[playerId];
+    if (!info) return '';
+    if (info.muted || !info.micPublished) {
+      return `<span class="tray-voice-badge is-muted" aria-label="Microphone muted" title="Muted">${I.svgIcon('mic_off', 10)}</span>`;
+    }
+    return `<span class="tray-voice-badge is-live${info.speaking ? ' is-speaking' : ''}" aria-label="${info.speaking ? 'Speaking' : 'Microphone on'}" title="${info.speaking ? 'Speaking' : 'Mic On'}">${I.svgIcon('mic', 10)}</span>`;
+  }
+
+  function updateVoiceUI() {
+    const btn = $('voice-mic-btn');
+    const icon = $('voice-mic-icon');
+    const label = $('voice-mic-label');
+    const settingsBtn = $('voice-settings-btn');
+    if (!btn || !icon || !label) return;
+
+    const myId = M ? M.getPlayerId() : '';
+    const mySpeaking = !!(myId && voiceParticipants[myId] && voiceParticipants[myId].speaking && voiceState === 'on');
+
+    const map = {
+      off: { cls: 'is-off', icon: 'mic_off', label: 'Mic Off', aria: 'Enable microphone', pressed: false },
+      connecting: { cls: 'is-connecting', icon: 'mic', label: 'Connecting…', aria: 'Connecting to voice chat', pressed: false },
+      on: { cls: 'is-on', icon: 'mic', label: 'Mic On', aria: 'Mute microphone', pressed: true },
+      muted: { cls: 'is-muted', icon: 'mic_off', label: 'Muted', aria: 'Unmute microphone', pressed: false },
+      error: { cls: 'is-error', icon: 'mic_off', label: 'Retry Mic', aria: 'Retry voice chat connection', pressed: false },
+      permission_denied: { cls: 'is-denied', icon: 'mic_off', label: 'Mic Denied', aria: 'Request microphone permission', pressed: false },
+      permission_permanently_denied: { cls: 'is-denied', icon: 'mic_off', label: 'Mic Blocked', aria: 'Open Android settings to enable microphone', pressed: false }
+    };
+    const spec = map[voiceState] || map.off;
+    btn.className = `comms-btn voice-mic-btn ${spec.cls}${mySpeaking ? ' is-speaking' : ''} pressable`;
+    btn.setAttribute('aria-label', spec.aria);
+    btn.setAttribute('aria-pressed', String(spec.pressed));
+    icon.setAttribute('data-icon', spec.icon);
+    I.hydrateIcons(btn);
+    label.textContent = spec.label;
+    if (settingsBtn) {
+      settingsBtn.hidden = voiceState !== 'permission_permanently_denied';
+    }
+  }
+
+  function handleVoiceEvent(eventName, payload) {
+    if (eventName !== 'state' || !payload || typeof payload !== 'object') return;
+    const prevState = voiceState;
+    voiceState = String(payload.state || 'off');
+    voiceError = String(payload.error || '');
+    voiceParticipants = (payload.participants && typeof payload.participants === 'object') ? payload.participants : {};
+    updateVoiceUI();
+    if (isOnlineGame && currentScreen === 'active-board' && activeMatch) {
+      renderTrays();
+    }
+    if (voiceError && voiceState !== prevState && (voiceState === 'error' || voiceState === 'permission_denied' || voiceState === 'permission_permanently_denied')) {
+      showToast(voiceError, 2800);
+    }
+  }
+
+  function formatChatTime(ts) {
+    const d = new Date(Number(ts) || Date.now());
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+
+  function updateChatConnUI() {
+    const dot = $('chat-conn-dot');
+    const roomLabel = $('chat-room-label');
+    if (dot) {
+      const ok = M && M.isConnected() && M.isNetworkAvailable();
+      dot.className = `online-status-dot ${ok ? 'is-online' : 'is-offline'}`;
+    }
+    if (roomLabel) {
+      roomLabel.textContent = onlineRoom && onlineRoom.roomCode ? `#${onlineRoom.roomCode}` : '';
+    }
+  }
+
+  function updateChatUnreadBadge() {
+    const badge = $('chat-unread-badge');
+    if (!badge) return;
+    if (chatUnreadCount > 0 && !chatPanelOpen) {
+      badge.hidden = false;
+      badge.textContent = chatUnreadCount > 99 ? '99+' : String(chatUnreadCount);
+    } else {
+      badge.hidden = true;
+      badge.textContent = '0';
+    }
+  }
+
+  function showChatError(msg) {
+    const banner = $('chat-error-banner');
+    if (!banner) return;
+    if (!msg) {
+      banner.hidden = true;
+      banner.textContent = '';
+      return;
+    }
+    banner.textContent = String(msg);
+    banner.hidden = false;
+  }
+
+  function renderChatMessages() {
+    const list = $('chat-messages');
+    const empty = $('chat-empty-state');
+    if (!list) return;
+    while (list.firstChild) list.removeChild(list.firstChild);
+
+    if (chatMessages.length === 0) {
+      if (empty) {
+        empty.hidden = false;
+        list.appendChild(empty);
+      } else {
+        const div = document.createElement('div');
+        div.id = 'chat-empty-state';
+        div.className = 'chat-empty-state';
+        div.textContent = 'No messages yet. Say hello to the table!';
+        list.appendChild(div);
+      }
+      return;
+    }
+
+    const myId = M ? M.getPlayerId() : '';
+    const roster = (onlineRoom && Array.isArray(onlineRoom.players)) ? onlineRoom.players : [];
+
+    chatMessages.forEach((m) => {
+      if (!m || typeof m !== 'object') return;
+      const isMine = !!myId && m.senderId === myId;
+      const matchPlayer = roster.find((p) => p.playerId === m.senderId);
+      const color = (matchPlayer && SEAT_INDEX_BY_COLOR[matchPlayer.color] !== undefined) ? matchPlayer.color : 'green';
+      const avatarKey = AVATARS.includes(m.senderAvatar) ? m.senderAvatar : 'crown';
+
+      const row = document.createElement('div');
+      row.className = `chat-msg${isMine ? ' is-mine' : ''}`;
+
+      const avatarEl = document.createElement('span');
+      avatarEl.className = `chat-msg__avatar bg-ludo-${color}`;
+      avatarEl.setAttribute('aria-hidden', 'true');
+      const iconPath = I.PATHS[avatarKey] || I.PATHS.crown;
+      avatarEl.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">${iconPath}</svg>`;
+
+      const bubble = document.createElement('div');
+      bubble.className = 'chat-msg__bubble';
+
+      const meta = document.createElement('div');
+      meta.className = 'chat-msg__meta';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'chat-msg__name';
+      nameEl.textContent = isMine ? 'You' : String(m.senderName || 'Player');
+
+      const timeEl = document.createElement('span');
+      timeEl.className = 'chat-msg__time';
+      timeEl.textContent = formatChatTime(m.ts);
+
+      meta.appendChild(nameEl);
+      meta.appendChild(timeEl);
+
+      const textEl = document.createElement('div');
+      textEl.className = 'chat-msg__text';
+      textEl.textContent = String(m.text || '');
+
+      bubble.appendChild(meta);
+      bubble.appendChild(textEl);
+      row.appendChild(avatarEl);
+      row.appendChild(bubble);
+      list.appendChild(row);
+    });
+
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function appendChatMessage(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (onlineRoom && msg.roomCode && msg.roomCode !== onlineRoom.roomCode) return;
+    const id = String(msg.id || '');
+    if (id && chatSeenIds.has(id)) return;
+    if (id) chatSeenIds.add(id);
+
+    chatMessages.push(msg);
+    if (chatMessages.length > 100) {
+      const removed = chatMessages.shift();
+      if (removed && removed.id) chatSeenIds.delete(String(removed.id));
+    }
+
+    const myId = M ? M.getPlayerId() : '';
+    if (!chatPanelOpen && msg.senderId !== myId) {
+      chatUnreadCount += 1;
+      updateChatUnreadBadge();
+    }
+    if (chatPanelOpen) {
+      renderChatMessages();
+    }
+  }
+
+  function openChatPanel() {
+    if (!isOnlineGame) return;
+    const panel = $('chat-panel');
+    const toggle = $('chat-toggle-btn');
+    if (!panel) return;
+    closeReactionTray();
+    chatPanelOpen = true;
+    chatUnreadCount = 0;
+    panel.hidden = false;
+    if (toggle) toggle.setAttribute('aria-expanded', 'true');
+    updateChatUnreadBadge();
+    updateChatConnUI();
+    showChatError('');
+    renderChatMessages();
+    if (M && typeof M.requestChatHistory === 'function') {
+      M.requestChatHistory().catch(() => {});
+    }
+  }
+
+  function closeChatPanel() {
+    chatPanelOpen = false;
+    const panel = $('chat-panel');
+    const toggle = $('chat-toggle-btn');
+    if (panel) panel.hidden = true;
+    if (toggle) toggle.setAttribute('aria-expanded', 'false');
+    updateChatUnreadBadge();
+  }
+
+  function resetCommsState() {
+    chatMessages = [];
+    chatSeenIds = new Set();
+    chatUnreadCount = 0;
+    chatSending = false;
+    voiceState = 'off';
+    voiceError = '';
+    voiceParticipants = {};
+    closeChatPanel();
+    showChatError('');
+    const input = $('chat-input');
+    if (input) input.value = '';
+    const sendBtn = $('chat-send-btn');
+    if (sendBtn) sendBtn.disabled = false;
+    renderChatMessages();
+    updateChatUnreadBadge();
+    updateVoiceUI();
+  }
+
+  function sendChatFromUI() {
+    if (!isOnlineGame || !onlineRoom || chatSending) return;
+    const input = $('chat-input');
+    const sendBtn = $('chat-send-btn');
+    if (!input) return;
+    const text = input.value.trim();
+    if (!text) {
+      showChatError('Type a message before sending.');
+      return;
+    }
+    if (text.length > 500) {
+      showChatError('Messages cannot exceed 500 characters.');
+      return;
+    }
+    if (!M.isConnected() || !M.isNetworkAvailable()) {
+      showChatError('Reconnecting to server… try again in a moment.');
+      return;
+    }
+    showChatError('');
+    chatSending = true;
+    if (sendBtn) sendBtn.disabled = true;
+
+    M.sendChatMessage(text)
+      .then((res) => {
+        input.value = '';
+        if (res && res.message) appendChatMessage(res.message);
+      })
+      .catch((err) => {
+        showChatError(err && err.message ? err.message : 'Message could not be delivered.');
+      })
+      .finally(() => {
+        chatSending = false;
+        if (sendBtn) sendBtn.disabled = false;
+      });
+  }
+
   function handleOnlineEvent(eventName, data) {
     if (eventName === 'connecting') {
       onlineLastConnError = '';
@@ -2101,6 +2412,8 @@
     }
 
     if (eventName === 'room:expired') {
+      if (M && typeof M.voiceLeaveRoom === 'function') M.voiceLeaveRoom();
+      resetCommsState();
       onlineRoom = null;
       stopOnlineTimer();
       isOnlineGame = false;
@@ -2133,6 +2446,37 @@
     if (eventName === 'room:reaction') {
       if (data && data.playerId && data.reactionId) {
         showReactionBubble(String(data.playerId), String(data.reactionId));
+      }
+      return;
+    }
+
+    if (eventName === 'chat:message') {
+      if (data && typeof data === 'object') {
+        appendChatMessage(data);
+      }
+      return;
+    }
+
+    if (eventName === 'chat:history') {
+      if (data && Array.isArray(data.messages)) {
+        if (!onlineRoom || !data.roomCode || data.roomCode === onlineRoom.roomCode) {
+          chatMessages = [];
+          chatSeenIds = new Set();
+          data.messages.forEach((m) => {
+            if (m && m.id && !chatSeenIds.has(String(m.id))) {
+              chatSeenIds.add(String(m.id));
+              chatMessages.push(m);
+            }
+          });
+          if (chatPanelOpen) renderChatMessages();
+        }
+      }
+      return;
+    }
+
+    if (eventName === 'chat:error') {
+      if (data && data.error) {
+        showChatError(String(data.error));
       }
       return;
     }
@@ -2316,6 +2660,8 @@
   }
 
   function leaveOnlineRoomFlow(targetScreen) {
+    if (M && typeof M.voiceLeaveRoom === 'function') M.voiceLeaveRoom();
+    resetCommsState();
     stopOnlineTimer();
     isOnlineGame = false;
     onlineRoom = null;
@@ -2814,6 +3160,10 @@
   // ---------- 5. Match Completion, Persistence & Results ----------
   function finishMatch(match) {
     stopMatchTimer();
+    if (match && match.mode === 'online') {
+      if (M && typeof M.voiceLeaveRoom === 'function') M.voiceLeaveRoom();
+      resetCommsState();
+    }
     const rankings = match.rankings && match.rankings.length > 0 ? match.rankings : E.computeRankings(match);
     const rewards = E.computeRewards(match, rankings);
     lastResultMatch = JSON.parse(JSON.stringify(match));
@@ -3592,6 +3942,8 @@
     $('results-replay-btn').addEventListener('click', () => {
       A.play('tap'); haptic('tap');
       if (lastResultMatch && lastResultMatch.mode === 'online') {
+        if (M && typeof M.voiceLeaveRoom === 'function') M.voiceLeaveRoom();
+        resetCommsState();
         isOnlineGame = false;
         onlineRoom = null;
         showScreen('online-hub');
@@ -3620,6 +3972,8 @@
     $('results-lobby-btn').addEventListener('click', () => {
       A.play('tap'); haptic('tap');
       if (lastResultMatch && lastResultMatch.mode === 'online') {
+        if (M && typeof M.voiceLeaveRoom === 'function') M.voiceLeaveRoom();
+        resetCommsState();
         isOnlineGame = false;
         onlineRoom = null;
         showScreen('online-hub');
@@ -3679,6 +4033,65 @@
         if (!reactTray.hidden) closeReactionTray();
       });
     }
+
+    // Online Voice Chat & Room Messaging Controls
+    const voiceMicBtn = $('voice-mic-btn');
+    if (voiceMicBtn) {
+      voiceMicBtn.addEventListener('click', () => {
+        if (!isOnlineGame || !onlineRoom) return;
+        A.play('tap'); haptic('tap');
+        if (voiceState === 'permission_permanently_denied') {
+          M.voiceOpenAppSettings();
+          return;
+        }
+        M.voiceToggleMic(onlineRoom.roomCode);
+      });
+    }
+    const voiceSettingsBtn = $('voice-settings-btn');
+    if (voiceSettingsBtn) {
+      voiceSettingsBtn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        M.voiceOpenAppSettings();
+      });
+    }
+    const chatToggleBtn = $('chat-toggle-btn');
+    if (chatToggleBtn) {
+      chatToggleBtn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        if (chatPanelOpen) closeChatPanel();
+        else openChatPanel();
+      });
+    }
+    const chatCloseBtn = $('chat-close-btn');
+    if (chatCloseBtn) {
+      chatCloseBtn.addEventListener('click', () => {
+        A.play('tap');
+        closeChatPanel();
+      });
+    }
+    const chatForm = $('chat-form');
+    if (chatForm) {
+      chatForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        sendChatFromUI();
+      });
+    }
+    const chatInput = $('chat-input');
+    if (chatInput) {
+      chatInput.addEventListener('input', () => {
+        if (chatInput.value.length <= 500) showChatError('');
+      });
+    }
+    document.querySelectorAll('.chat-emoji-btn[data-chat-emoji]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const input = $('chat-input');
+        if (!input) return;
+        const snippet = btn.dataset.chatEmoji || '';
+        const next = `${input.value}${input.value && !input.value.endsWith(' ') ? ' ' : ''}${snippet}`.slice(0, 500);
+        input.value = next;
+        input.focus();
+      });
+    });
 
     // Animation speed selector
     document.querySelectorAll('#settings-speed-btns [data-speed]').forEach((btn) => {
@@ -3850,6 +4263,10 @@
         return 'handled';
       }
       if (currentScreen === 'active-board') {
+        if (chatPanelOpen) {
+          closeChatPanel();
+          return 'handled';
+        }
         const reactTray = $('reaction-tray');
         if (reactTray && !reactTray.hidden) {
           closeReactionTray();
@@ -3872,6 +4289,12 @@
         return 'handled';
       }
       if (currentScreen !== 'home-menu') {
+        if (currentScreen === 'match-results' && lastResultMatch && lastResultMatch.mode === 'online') {
+          if (M && typeof M.voiceLeaveRoom === 'function') M.voiceLeaveRoom();
+          resetCommsState();
+          isOnlineGame = false;
+          onlineRoom = null;
+        }
         showScreen('home-menu');
         return 'handled';
       }
@@ -3927,7 +4350,8 @@
       M.setHandlers({
         onEvent: handleOnlineEvent,
         onConnectionChange: () => updateOnlineConnPills(),
-        onDeepLink: handleIncomingDeepLink
+        onDeepLink: handleIncomingDeepLink,
+        onVoiceEvent: handleVoiceEvent
       });
     }
     bindEvents();

@@ -42,6 +42,16 @@ export interface RoomPlayer {
   lastSeen: number;
 }
 
+export interface ChatMessage {
+  id: string;
+  roomCode: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar: string;
+  text: string;
+  ts: number;
+}
+
 export interface RoomRecord {
   roomCode: string;
   status: RoomStatus;
@@ -58,6 +68,7 @@ export interface RoomRecord {
   lastDiceRoll: Record<string, unknown> | null;
   lastAction: Record<string, unknown> | null;
   processedActionIds: string[];
+  chatMessages: ChatMessage[];
   createdAt: number;
   updatedAt: number;
   expiresAt: number;
@@ -108,6 +119,25 @@ export interface PublicRoomView {
 
 const VALID_AVATARS = new Set(['crown', 'pets', 'star', 'bolt', 'sports_esports']);
 const ROOM_CODE_REGEX = /^\d{6}$/;
+export const MAX_CHAT_MESSAGE_LENGTH = 500;
+export const MAX_ROOM_CHAT_HISTORY = 100;
+
+export function sanitizeChatText(raw: unknown): { ok: true; text: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Message must be text.' };
+  }
+  const normalized = raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .trim();
+  if (!normalized) {
+    return { ok: false, error: 'Message cannot be empty.' };
+  }
+  if (normalized.length > MAX_CHAT_MESSAGE_LENGTH) {
+    return { ok: false, error: `Message cannot exceed ${MAX_CHAT_MESSAGE_LENGTH} characters.` };
+  }
+  return { ok: true, text: normalized };
+}
 
 /**
  * Canonical clockwise corner indices matching app/src/main/assets/www/app.js:
@@ -283,6 +313,7 @@ export class RoomStore {
       lastDiceRoll: null,
       lastAction: null,
       processedActionIds: [],
+      chatMessages: [],
       createdAt: now,
       updatedAt: now,
       expiresAt: now + this.roomTtlMs,
@@ -503,7 +534,11 @@ export class RoomStore {
               disconnectedAt: now,
             });
           }
-          this.rooms.set(r.roomCode, { ...r, players: pMap });
+          this.rooms.set(r.roomCode, {
+            ...r,
+            players: pMap,
+            chatMessages: Array.isArray(r.chatMessages) ? r.chatMessages.slice(-MAX_ROOM_CHAT_HISTORY) : [],
+          });
         }
       }
     } catch {

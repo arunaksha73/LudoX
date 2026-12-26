@@ -36,12 +36,18 @@ public class LudoAndroidBridge {
     private final MainActivity activity;
     private final SharedPreferences prefs;
     private final SocketMultiplayerManager multiplayer;
+    private final LiveKitVoiceManager voiceManager;
     private final AtomicBoolean shareBusy = new AtomicBoolean(false);
 
-    public LudoAndroidBridge(MainActivity activity, SocketMultiplayerManager multiplayer) {
+    public LudoAndroidBridge(
+        MainActivity activity,
+        SocketMultiplayerManager multiplayer,
+        LiveKitVoiceManager voiceManager
+    ) {
         this.activity = activity;
         this.prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.multiplayer = multiplayer;
+        this.voiceManager = voiceManager;
     }
 
     @JavascriptInterface
@@ -455,6 +461,46 @@ public class LudoAndroidBridge {
     @JavascriptInterface
     public void mpSendReaction(String reactionId) {
         if (multiplayer != null) multiplayer.sendReaction(reactionId);
+    }
+
+    @JavascriptInterface
+    public void mpSendChatMessage(String text) {
+        if (multiplayer != null) multiplayer.sendChatMessage(text);
+    }
+
+    @JavascriptInterface
+    public void mpRequestChatHistory() {
+        if (multiplayer != null) multiplayer.requestChatHistory();
+    }
+
+    @JavascriptInterface
+    public void voicePrepareRoom(String roomCode) {
+        if (voiceManager != null) voiceManager.prepareRoom(roomCode);
+    }
+
+    @JavascriptInterface
+    public void voiceToggleMic(String roomCode) {
+        if (voiceManager != null) voiceManager.toggleMic(roomCode);
+    }
+
+    @JavascriptInterface
+    public void voiceSetMuted(boolean muted) {
+        if (voiceManager != null) voiceManager.setMuted(muted);
+    }
+
+    @JavascriptInterface
+    public void voiceLeaveRoom() {
+        if (voiceManager != null) voiceManager.leaveRoom();
+    }
+
+    @JavascriptInterface
+    public void voiceOpenAppSettings() {
+        activity.runOnUiThread(activity::openAppSettings);
+    }
+
+    @JavascriptInterface
+    public String voiceGetStateJson() {
+        return voiceManager != null ? voiceManager.getStateJson() : "{\"state\":\"off\",\"micEnabled\":false,\"muted\":true,\"participants\":{}}";
     }
 
     @JavascriptInterface

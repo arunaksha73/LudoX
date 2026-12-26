@@ -113,6 +113,11 @@ public class SocketMultiplayerManager {
         return prefs.getString(KEY_PLAYER_ID, "");
     }
 
+    // Package-private: used only by LiveKitVoiceManager to authenticate POST /api/livekit/token natively.
+    String getReconnectToken() {
+        return prefs.getString(KEY_RECONNECT_TOKEN, "");
+    }
+
     public String getActiveRoomCode() {
         return prefs.getString(KEY_ACTIVE_ROOM, "");
     }
@@ -325,6 +330,9 @@ public class SocketMultiplayerManager {
 
         s.on("room:state", args -> forwardJsonEvent("room:state", args));
         s.on("room:reaction", args -> forwardJsonEvent("room:reaction", args));
+        s.on("chat:message", args -> forwardJsonEvent("chat:message", args));
+        s.on("chat:history", args -> forwardJsonEvent("chat:history", args));
+        s.on("chat:error", args -> forwardJsonEvent("chat:error", args));
         s.on("room:expired", args -> {
             prefs.edit().remove(KEY_ACTIVE_ROOM).apply();
             forwardJsonEvent("room:expired", args);
@@ -523,6 +531,14 @@ public class SocketMultiplayerManager {
 
     public void sendReaction(String reactionId) {
         emitSimple("room:reaction", "reaction", () -> new JSONObject().put("reactionId", reactionId));
+    }
+
+    public void sendChatMessage(String text) {
+        emitSimple("chat:send", "chat_send", () -> new JSONObject().put("text", text == null ? "" : text));
+    }
+
+    public void requestChatHistory() {
+        emitSimple("chat:history:request", "chat_history", JSONObject::new);
     }
 
     public void joinMatchmaking(String name, String avatar, int targetPlayers, String rulesJson) {
