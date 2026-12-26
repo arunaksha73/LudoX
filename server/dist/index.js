@@ -9,6 +9,14 @@ import { Matchmaker } from './matchmaker.js';
 import { RateLimiter } from './rateLimit.js';
 import { isValidRoomCode, RoomStore, sanitizeAvatar, sanitizeName, sanitizeRules, } from './roomStore.js';
 import { registerWebRoutes } from './webRoutes.js';
+const ALLOWED_REACTION_IDS = new Set([
+    'thumbs_up',
+    'laugh',
+    'wow',
+    'cry',
+    'angry',
+    'party',
+]);
 function safeAck(ack, payload) {
     if (typeof ack === 'function') {
         ack(payload);
@@ -625,6 +633,38 @@ export function createLudoServer(options) {
             }
             emitRoomState(room);
             safeAck(ack, { ok: true, outcome: room.lastAction });
+        });
+        // 9b. Ephemeral Quick Emoji Reactions (online matches only; never alters game state or timers)
+        socket.on('room:reaction', (payload, ack) => {
+            const session = getSession(socket);
+            if (!session || !session.activeRoomCode) {
+                safeAck(ack, { ok: false, error: 'Not in an active match.' });
+                return;
+            }
+            const room = store.rooms.get(session.activeRoomCode);
+            if (!room || room.status !== 'playing') {
+                safeAck(ack, { ok: false, error: 'Match is not active.' });
+                return;
+            }
+            const player = room.players.get(session.playerId);
+            if (!player || player.departed) {
+                safeAck(ack, { ok: false, error: 'Player is not active in this room.' });
+                return;
+            }
+            const p = (payload && typeof payload === 'object' ? payload : {});
+            const reactionId = typeof p.reactionId === 'string' ? p.reactionId : '';
+            if (!ALLOWED_REACTION_IDS.has(reactionId)) {
+                safeAck(ack, { ok: false, error: 'Invalid reaction.' });
+                return;
+            }
+            if (!requireRateLimit(socket, 'reaction', 1, 3_000, ack))
+                return;
+            io.to(room.roomCode).emit('room:reaction', {
+                playerId: session.playerId,
+                reactionId,
+                ts: Date.now(),
+            });
+            safeAck(ack, { ok: true, reactionId });
         });
         // 10. Real-Player Quick Matchmaking (ZERO bots)
         socket.on('matchmaking:join', (payload, ack) => {

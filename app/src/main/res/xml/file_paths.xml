@@ -4,4 +4,8 @@
     <cache-path
         name="updates"
         path="updates/" />
+    <!-- Strictly scoped to the share cache directory (promo image & copied APK) -->
+    <cache-path
+        name="share"
+        path="share/" />
 </paths>

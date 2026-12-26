@@ -9,6 +9,8 @@ keystore.properties
 signing.properties
 local.properties
 .env
+.env.*
+!.env.example
 server/.env
 server/.env.*
 !server/.env.example

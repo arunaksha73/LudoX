@@ -130,6 +130,7 @@
 
   let currentScreen = 'home-menu';
   let settingsReturnScreen = 'home-menu';
+  let loginReturnScreen = null;
   let isBusy = false; // prevents double taps during dice roll / hop animations / AI turn
   let aiTimer = null;
   let rollTimer = null;
@@ -138,9 +139,13 @@
   let handoffTimer = null;
   let dieCubeEl = null;
   let dieSpinDir = 1;
+  let seatDieRefs = {}; // color -> { btn, cube }
+  let lastDiceByColor = { red: 6, green: 6, yellow: 6, blue: 6 };
   let matchTimer = null;
   let toastTimer = null;
   let confettiRaf = null;
+  let lastShownHomeCoins = null;
+  let homeCoinsRaf = null;
   let editingSeatColor = null;
   let boardCells = {}; // "r,c" -> DOM element
   let yardSlots = {}; // "color,idx" -> DOM element
@@ -156,6 +161,19 @@
   let onlineSubmitting = false;
   let onlineFinishedShown = false;
   let onlineAvatar = profile.avatar || 'crown';
+  const REACTION_EMOJIS = {
+    thumbs_up: '👍',
+    laugh: '😂',
+    wow: '😮',
+    cry: '😢',
+    angry: '😡',
+    party: '🎉'
+  };
+  const REACTION_COOLDOWN_MS = 3000;
+  let activeReactionEls = {}; // playerId -> { el, timer }
+  let reactionCooldownUntil = 0;
+  let reactionCooldownTimer = null;
+  let reactionTrayCloseTimer = null;
   let onlineMmTarget = 2;
   let onlineCreateMax = 4;
   let pendingDeepLinkCode = '';
@@ -181,11 +199,14 @@
 
   function applyTheme(isDark) {
     document.documentElement.classList.toggle('dark', !!isDark);
-    const iconEl = $('home-theme-btn')?.querySelector('[data-icon]');
-    if (iconEl) {
-      iconEl.setAttribute('data-icon', isDark ? 'light_mode' : 'dark_mode');
-      I.hydrateIcons($('home-theme-btn'));
-    }
+    ['home-theme-btn', 'login-theme-btn'].forEach((btnId) => {
+      const btn = $(btnId);
+      const iconEl = btn?.querySelector('[data-icon]');
+      if (iconEl) {
+        iconEl.setAttribute('data-icon', isDark ? 'light_mode' : 'dark_mode');
+        I.hydrateIcons(btn);
+      }
+    });
     S.setNativeTheme(!!isDark);
   }
 
@@ -217,10 +238,14 @@
     if (boardScreen) {
       boardScreen.setAttribute('data-board-theme', cosmetics.boardTheme || 'classic');
     }
+    const skin = cosmetics.diceSkin || 'classic';
     const dieEl = $('die-face');
     if (dieEl) {
-      dieEl.setAttribute('data-dice-skin', cosmetics.diceSkin || 'classic');
+      dieEl.setAttribute('data-dice-skin', skin);
     }
+    Object.values(seatDieRefs).forEach((ref) => {
+      if (ref && ref.btn) ref.btn.setAttribute('data-dice-skin', skin);
+    });
   }
 
   function clearHandoffTimer() {
@@ -311,6 +336,7 @@
     S.setKeepScreenOn(name === 'active-board');
 
     const map = {
+      'login': 'screen-login',
       'home-menu': 'screen-home-menu',
       'home-lobby': 'screen-home-lobby',
       'online-hub': 'screen-online-hub',
@@ -322,6 +348,11 @@
       'settings-rules': 'screen-settings-rules',
       'statistics-history': 'screen-statistics-history'
     };
+
+    if (!map[name]) {
+      console.warn('[LudoX] Unknown screen requested:', name);
+      return;
+    }
 
     Object.keys(map).forEach((k) => {
       const el = $(map[k]);
@@ -339,6 +370,7 @@
       }
     }
 
+    if (name === 'login') refreshLoginScreen();
     if (name === 'home-menu') refreshHomeMenu();
     if (name === 'home-lobby') refreshLobby();
     if (name === 'online-hub') refreshOnlineHub();
@@ -346,6 +378,7 @@
     if (name === 'solo-setup') refreshSoloSetup();
     if (name === 'settings-rules') refreshSettings();
     if (name === 'statistics-history') refreshStats();
+    if (name !== 'active-board') clearAllReactions();
 
     window.scrollTo(0, 0);
   }
@@ -360,7 +393,114 @@
     return `Turn ${match.turnNumber} · ${curr.name} to roll`;
   }
 
+  // ---------- 0. Local Email Login ----------
+  function refreshLoginScreen() {
+    const input = $('login-email-input');
+    const errEl = $('login-email-error');
+    const guestBtn = $('login-guest-btn');
+    const subEl = $('login-subtitle');
+    const existing = S.getUserEmail();
+    if (input) {
+      input.value = loginReturnScreen ? existing : '';
+      input.classList.remove('is-invalid');
+    }
+    if (errEl) {
+      errEl.hidden = true;
+      errEl.textContent = '';
+    }
+    if (guestBtn) {
+      guestBtn.textContent = loginReturnScreen ? 'Cancel' : 'Play as guest';
+    }
+    if (subEl) {
+      subEl.textContent = loginReturnScreen
+        ? 'Update the email saved on this device for your local progress.'
+        : 'Add your email to label your local progress on this device.';
+    }
+  }
+
+  function showLoginError(message) {
+    const input = $('login-email-input');
+    const errEl = $('login-email-error');
+    if (input) input.classList.add('is-invalid');
+    if (errEl) {
+      errEl.textContent = message;
+      errEl.hidden = false;
+    }
+  }
+
+  function submitLocalEmail() {
+    const input = $('login-email-input');
+    const raw = input ? input.value : '';
+    const clean = S.normalizeEmail(raw);
+    if (!clean) {
+      showLoginError('Please enter your email address, or tap Play as guest.');
+      if (input) input.focus();
+      return;
+    }
+    if (!S.isValidEmail(clean)) {
+      showLoginError('Please enter a valid email address (for example, name@example.com).');
+      if (input) input.focus();
+      return;
+    }
+    S.linkLocalAccount(clean);
+    settings = S.getSettings();
+    A.play('tap');
+    haptic('tap');
+    const dest = loginReturnScreen || 'home-menu';
+    loginReturnScreen = null;
+    showScreen(dest);
+    showToast(`Saved ${clean} on this device`);
+  }
+
   // ---------- 1. Home Menu ----------
+  function refreshHomeCoins(animate) {
+    const valEl = $('home-coins-value');
+    const btnEl = $('home-coins-btn');
+    if (!valEl) return;
+    const raw = S.getStats().totalCoins;
+    const target = Number.isFinite(Number(raw)) ? Math.max(0, Math.floor(Number(raw))) : 0;
+
+    if (homeCoinsRaf !== null) {
+      window.cancelAnimationFrame(homeCoinsRaf);
+      homeCoinsRaf = null;
+    }
+
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const prev = lastShownHomeCoins;
+    lastShownHomeCoins = target;
+
+    if (!animate || reducedMotion || prev === null || prev === target) {
+      valEl.textContent = target.toLocaleString();
+      if (animate && btnEl && prev !== null && prev !== target) {
+        btnEl.classList.remove('is-updated');
+        void btnEl.offsetWidth;
+        btnEl.classList.add('is-updated');
+      }
+      return;
+    }
+
+    if (btnEl) {
+      btnEl.classList.remove('is-updated');
+      void btnEl.offsetWidth;
+      btnEl.classList.add('is-updated');
+    }
+
+    const duration = 420;
+    const startTime = performance.now();
+    const tick = (now) => {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const current = Math.round(prev + (target - prev) * eased);
+      valEl.textContent = current.toLocaleString();
+      if (progress < 1) {
+        homeCoinsRaf = window.requestAnimationFrame(tick);
+      } else {
+        homeCoinsRaf = null;
+      }
+    };
+    homeCoinsRaf = window.requestAnimationFrame(tick);
+  }
+
   function refreshHomeMenu() {
     activeMatch = S.getActiveMatch();
     const contBtn = $('home-continue-btn');
@@ -370,6 +510,7 @@
     } else {
       contBtn.hidden = true;
     }
+    refreshHomeCoins(lastShownHomeCoins !== null);
     applyTheme(settings.darkTheme);
   }
 
@@ -389,7 +530,7 @@
       if (!activeColors.includes(color)) {
         lobby.seats[color].role = 'Open';
       } else if (lobby.mode === 'solo') {
-        lobby.seats[color].role = color === 'red' ? 'Human' : 'Bot';
+        lobby.seats[color].role = color === 'yellow' ? 'Human' : 'Bot';
       } else if (lobby.seats[color].role === 'Open') {
         lobby.seats[color].role = 'Human';
       }
@@ -414,9 +555,6 @@
     $('lobby-tab-local').setAttribute('aria-selected', String(!isSolo));
     $('lobby-tab-solo').classList.toggle('is-active', isSolo);
     $('lobby-tab-solo').setAttribute('aria-selected', String(isSolo));
-    $('lobby-mode-subtitle').textContent = isSolo
-      ? 'Play against smart AI opponents. Choose who sits at each seat.'
-      : 'Friends share this phone (2–4 players). Mix in bots anytime.';
 
     $('lobby-quick-toggle').setAttribute('aria-checked', String(!!lobby.quickTable));
 
@@ -425,66 +563,56 @@
     const order = ['red', 'green', 'yellow', 'blue'];
     const roleOptions = [
       { label: 'Human', role: 'Human', activeClass: 'is-active-human' },
-      { label: 'Bot', role: 'Bot', activeClass: 'is-active-bot' },
-      { label: 'Off', role: 'Open', activeClass: 'is-active-off' }
+      { label: 'Bot', role: 'Bot', activeClass: 'is-active-bot' }
     ];
     let humanCount = 0;
     let botCount = 0;
 
     order.forEach((color) => {
       const seat = lobby.seats[color] || { name: E.COLOR_META[color].short, role: 'Human' };
-      const isOpen = seat.role === 'Open';
+      if (seat.role === 'Open') return; // Show only active player rows
       if (seat.role === 'Human') humanCount++;
       if (seat.role === 'Bot') botCount++;
 
+      const colorLabel = E.COLOR_META[color].short;
       const row = document.createElement('div');
-      row.className = `seat-row bg-soft-${color}${isOpen ? ' is-open' : ''}`;
+      row.className = `seat-row bg-soft-${color}`;
 
-      // Left: Color dot + editable name (when active) + subtitle
+      // Left: Colour dot (with SR label) + tappable name + plain pencil icon
       const info = document.createElement('div');
       info.className = 'seat-info';
 
       const dot = document.createElement('span');
       dot.className = `seat-dot bg-ludo-${color}`;
+      dot.setAttribute('aria-hidden', 'true');
 
-      const textWrap = document.createElement('div');
-      textWrap.className = 'seat-text';
+      const srColor = document.createElement('span');
+      srColor.className = 'sr-only';
+      srColor.textContent = `${colorLabel} player`;
 
-      if (!isOpen) {
-        const nameBtn = document.createElement('button');
-        nameBtn.type = 'button';
-        nameBtn.className = 'seat-edit-btn';
-        nameBtn.setAttribute('aria-label', `Rename ${E.COLOR_META[color].short} Player`);
-        nameBtn.innerHTML = `<span class="seat-edit-name">${escapeHtml(seat.name)}</span><span class="seat-edit-icon" aria-hidden="true">${I.svgIcon('edit', 11)}</span>`;
-        nameBtn.addEventListener('click', () => {
-          A.unlock(); A.play('tap'); haptic('tap');
-          editingSeatColor = color;
-          $('seat-name-input').value = seat.name;
-          $('seat-modal-title').textContent = `Rename ${E.COLOR_META[color].short} Player`;
-          $('modal-seat-name').hidden = false;
-          window.setTimeout(() => $('seat-name-input').focus(), 60);
-        });
-        textWrap.appendChild(nameBtn);
-      } else {
-        const staticName = document.createElement('div');
-        staticName.className = 'seat-name-static';
-        staticName.textContent = seat.name;
-        textWrap.appendChild(staticName);
-      }
-
-      const sub = document.createElement('div');
-      sub.className = 'seat-sub';
-      sub.textContent = isOpen ? 'Not playing' : E.COLOR_META[color].short;
-      textWrap.appendChild(sub);
+      const nameBtn = document.createElement('button');
+      nameBtn.type = 'button';
+      nameBtn.className = 'seat-edit-btn';
+      nameBtn.setAttribute('aria-label', `Rename ${colorLabel} player ${seat.name}`);
+      nameBtn.innerHTML = `<span class="seat-edit-name">${escapeHtml(seat.name)}</span><span class="seat-edit-pencil" aria-hidden="true">${I.svgIcon('edit', 14)}</span>`;
+      nameBtn.addEventListener('click', () => {
+        A.unlock(); A.play('tap'); haptic('tap');
+        editingSeatColor = color;
+        $('seat-name-input').value = seat.name;
+        $('seat-modal-title').textContent = `Rename ${colorLabel} Player`;
+        $('modal-seat-name').hidden = false;
+        window.setTimeout(() => $('seat-name-input').focus(), 60);
+      });
 
       info.appendChild(dot);
-      info.appendChild(textWrap);
+      info.appendChild(srColor);
+      info.appendChild(nameBtn);
 
-      // Right: Direct 3-button role selector (Human / Bot / Off)
+      // Right: 2-option Human / Bot toggle
       const seg = document.createElement('div');
       seg.className = 'seat-role-seg';
       seg.setAttribute('role', 'group');
-      seg.setAttribute('aria-label', `${E.COLOR_META[color].short} seat role`);
+      seg.setAttribute('aria-label', `${colorLabel} player type`);
 
       roleOptions.forEach((opt) => {
         const btn = document.createElement('button');
@@ -497,12 +625,6 @@
           A.unlock();
           if (seat.role === opt.role) {
             A.play('tap');
-            return;
-          }
-          const curActive = order.filter((c) => (lobby.seats[c]?.role || 'Open') !== 'Open').length;
-          if (opt.role === 'Open' && curActive <= 2) {
-            A.play('tap');
-            showToast('Need at least 2 players to start');
             return;
           }
           A.play('tap');
@@ -526,33 +648,36 @@
       btn.setAttribute('aria-pressed', String(matches));
     });
 
-    const summaryEl = $('lobby-summary');
-    if (summaryEl) {
-      const parts = [];
-      if (humanCount > 0) parts.push(`${humanCount} Human${humanCount === 1 ? '' : 's'}`);
-      if (botCount > 0) parts.push(`${botCount} Bot${botCount === 1 ? '' : 's'}`);
-      summaryEl.textContent = activeCount >= 2
-        ? `${parts.join(' · ')} — ready to play`
-        : 'Select at least 2 players';
-    }
-
+    const startBtn = $('lobby-start-btn');
     const startLabel = $('lobby-start-label');
+    const hasHuman = humanCount > 0;
+    if (startBtn) {
+      startBtn.disabled = activeCount < 2 || !hasHuman;
+    }
     if (startLabel) {
-      startLabel.textContent = `Start Match · ${activeCount} Players`;
+      startLabel.textContent = !hasHuman
+        ? 'Add at least one human'
+        : `Start Match · ${activeCount} Players`;
     }
   }
 
   function startMatchFromLobby() {
     const order = ['red', 'green', 'yellow', 'blue'];
+    let humanAssignedAvatar = false;
     const players = order
       .filter((c) => lobby.seats[c] && lobby.seats[c].role !== 'Open')
-      .map((c) => ({
-        color: c,
-        name: lobby.seats[c].name || c,
-        role: lobby.seats[c].role,
-        avatar: c === 'red' ? profile.avatar : 'pets',
-        difficulty: profile.difficulty || 'Medium'
-      }));
+      .map((c) => {
+        const isHuman = lobby.seats[c].role === 'Human';
+        const avatar = isHuman && !humanAssignedAvatar ? profile.avatar : (isHuman ? 'crown' : 'pets');
+        if (isHuman) humanAssignedAvatar = true;
+        return {
+          color: c,
+          name: lobby.seats[c].name || c,
+          role: lobby.seats[c].role,
+          avatar,
+          difficulty: profile.difficulty || 'Medium'
+        };
+      });
 
     if (players.length < 2) {
       showToast('Select at least 2 players to start');
@@ -560,6 +685,10 @@
     }
 
     const humanCount = players.filter((p) => p.role === 'Human').length;
+    if (humanCount === 0) {
+      showToast('Add at least one human');
+      return;
+    }
     const isSoloMode = lobby.mode === 'solo' || humanCount === 1;
     const match = E.createMatch({
       title: isSoloMode ? 'Solo Table' : 'Family Table',
@@ -599,7 +728,7 @@
     S.saveProfile(profile);
 
     const size = Math.max(2, Math.min(4, Number(profile.tableSize) || 4));
-    const userColor = E.COLORS.includes(profile.color) ? profile.color : 'red';
+    const userColor = E.COLORS.includes(profile.color) ? profile.color : 'yellow';
     // Clockwise opponent selection: opposite for 2P feels most classic!
     const userIdx = E.COLORS.indexOf(userColor);
     let selectedColors = [userColor];
@@ -647,12 +776,65 @@
   }
 
   // ---------- 4. Active Match Board ----------
+  // Canonical clockwise corner seats: 0=Red(TL), 1=Green(TR), 2=Yellow(BR), 3=Blue(BL)
+  const SEAT_INDEX_BY_COLOR = { red: 0, green: 1, yellow: 2, blue: 3 };
+  // HUD tray element IDs ordered clockwise from Top-Left matching visualSlot 0..3
+  const TRAY_SLOT_IDS = ['tray-red', 'tray-green', 'tray-yellow', 'tray-blue'];
+
+  function getCanonicalSeat(color) {
+    return SEAT_INDEX_BY_COLOR[color] !== undefined ? SEAT_INDEX_BY_COLOR[color] : 0;
+  }
+
+  function getLocalSeat(match) {
+    if (!match || !Array.isArray(match.players)) return null;
+    if (match.mode === 'online') {
+      const myId = M ? M.getPlayerId() : '';
+      const me = myId ? match.players.find((p) => p.uid === myId) : null;
+      if (!me) return null;
+      return Number.isInteger(me.seatIndex) ? me.seatIndex : getCanonicalSeat(me.color);
+    }
+    if (match.mode === 'solo') {
+      const human = match.players.find((p) => p.role === 'Human');
+      if (!human) return null;
+      return Number.isInteger(human.seatIndex) ? human.seatIndex : getCanonicalSeat(human.color);
+    }
+    // pass_and_play ('local'): board remains fixed & unrotated
+    return null;
+  }
+
+  function getVisualSlot(canonicalSeat, localSeat) {
+    if (localSeat === null || localSeat === undefined) return canonicalSeat;
+    return (canonicalSeat - localSeat + 2 + 4) % 4;
+  }
+
+  function getBoardRotationDeg(localSeat) {
+    if (localSeat === null || localSeat === undefined) return 0;
+    return ((2 - localSeat) * 90 + 360) % 360;
+  }
+
+  function applyBoardOrientation() {
+    const board = $('ludo-board');
+    if (!board) return;
+    const localSeat = getLocalSeat(activeMatch);
+    const rotationDeg = getBoardRotationDeg(localSeat);
+    if (rotationDeg === 0) {
+      board.classList.remove('is-rotated');
+      board.style.removeProperty('--board-rot');
+      board.style.removeProperty('--board-counter-rot');
+    } else {
+      board.classList.add('is-rotated');
+      board.style.setProperty('--board-rot', `${rotationDeg}deg`);
+      board.style.setProperty('--board-counter-rot', `${-rotationDeg}deg`);
+    }
+  }
+
   function buildBoardSkeleton() {
     const board = $('ludo-board');
     if (!board) return;
     board.innerHTML = '';
     boardCells = {};
     yardSlots = {};
+    applyBoardOrientation();
 
     // 4 Home Yards matching exact Stitch geometry
     const yards = [
@@ -743,12 +925,12 @@
     }
   }
 
-  function ensureDieCube() {
-    const die = $('die-face');
-    if (!die) return null;
-    if (dieCubeEl && die.contains(dieCubeEl)) return dieCubeEl;
+  function usesPerSeatDice(match) {
+    return !!(match && (match.mode === 'solo' || match.mode === 'local'));
+  }
 
-    die.innerHTML = '';
+  function buildDieCubeInside(dieBtn) {
+    dieBtn.innerHTML = '';
 
     const shadow = document.createElement('span');
     shadow.className = 'die-shadow';
@@ -783,16 +965,54 @@
 
     scene.appendChild(cube);
     stage.appendChild(scene);
-    die.appendChild(shadow);
-    die.appendChild(burst);
-    die.appendChild(stage);
-    dieCubeEl = cube;
+    dieBtn.appendChild(shadow);
+    dieBtn.appendChild(burst);
+    dieBtn.appendChild(stage);
     return cube;
   }
 
-  function snapDieToFace(val) {
+  function ensureDieCube() {
     const die = $('die-face');
-    const cube = ensureDieCube();
+    if (!die) return null;
+    if (dieCubeEl && die.contains(dieCubeEl)) return dieCubeEl;
+    dieCubeEl = buildDieCubeInside(die);
+    return dieCubeEl;
+  }
+
+  function ensureSeatDie(color) {
+    const existing = seatDieRefs[color];
+    if (existing && existing.btn && existing.cube) return existing;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'die-face die-face--seat';
+    btn.setAttribute('data-seat-color', color);
+    btn.setAttribute('data-dice-skin', cosmetics.diceSkin || 'classic');
+    btn.setAttribute('aria-label', `${E.COLOR_META[color].short} die`);
+    btn.addEventListener('click', () => onSeatDieClick(color));
+    const cube = buildDieCubeInside(btn);
+    const ref = { btn, cube };
+    seatDieRefs[color] = ref;
+    return ref;
+  }
+
+  function onSeatDieClick(color) {
+    if (!activeMatch || !usesPerSeatDice(activeMatch)) return;
+    if (activeMatch.status !== 'ACTIVE' || activeMatch.phase !== 'ROLLING' || isBusy) return;
+    const curr = E.getCurrentPlayer(activeMatch);
+    if (!curr || curr.color !== color || curr.role !== 'Human') return;
+    A.unlock();
+    performRoll();
+  }
+
+  function getDieTarget(color) {
+    if (usesPerSeatDice(activeMatch) && color) {
+      const ref = ensureSeatDie(color);
+      return { die: ref.btn, cube: ref.cube };
+    }
+    return { die: $('die-face'), cube: ensureDieCube() };
+  }
+
+  function snapSpecificDie(die, cube, val) {
     if (!die || !cube) return;
     const face = val >= 1 && val <= 6 ? val : 6;
     const rot = DIE_ROTATIONS[face];
@@ -802,46 +1022,92 @@
     die.setAttribute('aria-label', val ? `Dice showing ${val}` : 'Tap to roll dice');
   }
 
-  function triggerDieClass(cls) {
-    const die = $('die-face');
+  function snapDieToFace(val, color) {
+    const { die, cube } = getDieTarget(color);
+    snapSpecificDie(die, cube, val);
+  }
+
+  function triggerDieClass(cls, color) {
+    const { die } = getDieTarget(color);
     if (!die) return;
     die.classList.remove(cls);
     void die.offsetWidth;
     die.classList.add(cls);
   }
 
+  function clearAllDieAnimClasses() {
+    document.querySelectorAll('.die-face').forEach((d) => {
+      d.classList.remove('is-rolling', 'is-six-burst', 'is-penalty-shake', 'is-ready');
+    });
+  }
+
   function renderDieFace(val, rolling) {
     if (!rolling) {
-      snapDieToFace(val);
+      if (usesPerSeatDice(activeMatch) && activeMatch) {
+        const curr = E.getCurrentPlayer(activeMatch);
+        if (val >= 1 && val <= 6 && curr) {
+          lastDiceByColor[curr.color] = val;
+        }
+        activeMatch.players.forEach((p) => {
+          const ref = ensureSeatDie(p.color);
+          const showVal = p.color === curr.color && val >= 1 && val <= 6 ? val : (lastDiceByColor[p.color] || 6);
+          if (!ref.btn.classList.contains('is-rolling')) {
+            snapSpecificDie(ref.btn, ref.cube, showVal);
+          }
+        });
+      } else {
+        snapDieToFace(val);
+      }
     }
   }
 
   function renderTrays() {
     if (!activeMatch) return;
     const current = E.getCurrentPlayer(activeMatch);
+    const localSeat = getLocalSeat(activeMatch);
+    const perSeat = usesPerSeatDice(activeMatch);
+    const canRollNow = activeMatch.status === 'ACTIVE' && activeMatch.phase === 'ROLLING' && !isBusy;
+
     E.COLORS.forEach((color) => {
-      const el = $(`tray-${color}`);
+      const canonicalSeat = getCanonicalSeat(color);
+      const visualSlot = getVisualSlot(canonicalSeat, localSeat);
+      const el = $(TRAY_SLOT_IDS[visualSlot]);
       if (!el) return;
+      const isRightSide = visualSlot === 1 || visualSlot === 2;
       const player = activeMatch.players.find((p) => p.color === color);
       if (!player) {
-        el.className = 'player-tray is-inactive';
+        el.className = `player-tray is-inactive${isRightSide && perSeat ? ' player-tray--die-left' : ''}`;
         el.innerHTML = `
-          <span class="tray-avatar bg-ludo-${color}" style="opacity:0.5;">–</span>
-          <div class="min-w-0">
-            <div class="tray-name text-muted">Open</div>
-            <div class="text-label-sm text-muted">No player</div>
+          <div class="player-tray-content">
+            <span class="tray-avatar bg-ludo-${color}" style="opacity:0.5;">–</span>
+            <div class="min-w-0">
+              <div class="tray-name text-muted">Open</div>
+              <div class="text-label-sm text-muted">No player</div>
+            </div>
           </div>
         `;
         return;
       }
+
       const isActive = player.color === current.color && activeMatch.status === 'ACTIVE';
       const homeCount = player.pawns.filter((p) => p === E.FINISH_PROGRESS).length;
       const initial = (player.name || color)[0].toUpperCase();
-      el.className = `player-tray${isActive ? ` is-active is-active-${color}` : ''}`;
-      el.innerHTML = `
+
+      el.className = `player-tray${isActive ? ` is-active is-active-${color}` : ''}${isRightSide && perSeat ? ' player-tray--die-left' : ''}`;
+
+      // Keep the seat's 3D die DOM node intact across re-renders so active roll animations never clip/reset
+      let infoWrap = el.querySelector('.player-tray-content');
+      if (!infoWrap) {
+        el.innerHTML = '';
+        infoWrap = document.createElement('div');
+        infoWrap.className = 'player-tray-content';
+        el.appendChild(infoWrap);
+      }
+
+      infoWrap.innerHTML = `
         <span class="tray-avatar bg-ludo-${color}">${escapeHtml(initial)}</span>
         <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-xs min-w-0">
+          <div class="tray-meta-row flex items-center gap-xs min-w-0">
             <span class="tray-name">${escapeHtml(player.name)}</span>
             ${player.role === 'Bot' ? '<span class="text-label-sm text-muted" style="font-size:10px;">Bot</span>' : ''}
             ${isOnlineGame ? `<span class="tray-online-dot${player.online === false ? ' is-offline' : ''}" aria-label="${player.online === false ? 'Offline' : 'Online'}"></span>` : ''}
@@ -850,6 +1116,29 @@
           <div class="text-label-sm text-muted tabular-nums">${homeCount}/4 Home${isOnlineGame && player.departed ? ' · Left' : (isOnlineGame && player.online === false ? ' · Reconnecting' : '')}</div>
         </div>
       `;
+
+      const existingDie = el.querySelector('.die-face--seat');
+      if (perSeat) {
+        const seatRef = ensureSeatDie(color);
+        seatRef.btn.setAttribute('data-dice-skin', cosmetics.diceSkin || 'classic');
+        const isMyTurnDie = isActive && canRollNow;
+        const canHumanTap = isMyTurnDie && player.role === 'Human';
+        seatRef.btn.disabled = !canHumanTap;
+        seatRef.btn.classList.toggle('is-ready', canHumanTap);
+        seatRef.btn.classList.toggle('is-dimmed', !isActive);
+        if (existingDie !== seatRef.btn) {
+          if (existingDie) existingDie.remove();
+          el.appendChild(seatRef.btn);
+        }
+        if (!seatRef.btn.classList.contains('is-rolling')) {
+          const val = isActive && activeMatch.dice >= 1 && activeMatch.dice <= 6
+            ? activeMatch.dice
+            : (lastDiceByColor[color] || 6);
+          snapSpecificDie(seatRef.btn, seatRef.cube, val);
+        }
+      } else if (existingDie) {
+        existingDie.remove();
+      }
     });
   }
 
@@ -1108,15 +1397,35 @@
           connDot.className = `online-status-dot ${M.isConnected() ? 'is-online' : 'is-offline'}`;
         }
       }
+      if (!isOnlineGame) closeReactionTray();
+      updateReactionButtonUI();
+    }
+
+    const perSeat = usesPerSeatDice(activeMatch);
+    const boardScreen = $('screen-active-board');
+    if (boardScreen) {
+      boardScreen.classList.toggle('is-per-seat-dice', perSeat);
     }
 
     const rollBtn = $('roll-btn');
     const dieBtn = $('die-face');
     const myTurn = !isOnlineGame || isMyOnlineTurn();
     const canHumanRoll = activeMatch.phase === 'ROLLING' && curr.role === 'Human' && myTurn && !isBusy && !onlineSubmitting && activeMatch.status === 'ACTIVE';
-    rollBtn.disabled = !canHumanRoll;
-    dieBtn.disabled = !canHumanRoll;
-    dieBtn.classList.toggle('is-ready', canHumanRoll);
+    rollBtn.disabled = !canHumanRoll || perSeat;
+    dieBtn.disabled = !canHumanRoll || perSeat;
+    dieBtn.classList.toggle('is-ready', canHumanRoll && !perSeat);
+
+    if (perSeat) {
+      E.COLORS.forEach((c) => {
+        const ref = seatDieRefs[c];
+        if (!ref) return;
+        const isCurr = c === curr.color && activeMatch.status === 'ACTIVE';
+        const allowTap = isCurr && canHumanRoll;
+        ref.btn.disabled = !allowTap;
+        ref.btn.classList.toggle('is-ready', allowTap);
+        ref.btn.classList.toggle('is-dimmed', !isCurr);
+      });
+    }
 
     if (activeMatch.phase === 'ROLLING') {
       if (isOnlineGame && !myTurn) {
@@ -1126,7 +1435,9 @@
       } else {
         $('turn-hint').textContent = curr.role === 'Bot'
           ? 'Bot is rolling…'
-          : (activeMatch.consecutiveSixes > 0 ? `Bonus roll (${activeMatch.consecutiveSixes}×6)` : 'Tap Roll Dice');
+          : (activeMatch.consecutiveSixes > 0
+            ? `Bonus roll (${activeMatch.consecutiveSixes}×6)`
+            : (perSeat ? 'Tap your glowing die to roll' : 'Tap Roll Dice'));
       }
     } else if (activeMatch.phase === 'MOVING') {
       if (isOnlineGame && !myTurn) {
@@ -1140,6 +1451,7 @@
   }
 
   function renderBoardAll() {
+    applyBoardOrientation();
     renderTrays();
     refreshBoardHeaderAndTray();
     renderDieFace(activeMatch ? activeMatch.dice : null, false);
@@ -1161,8 +1473,8 @@
     clearRollTimers();
     hideHandoffBanner();
     applyCosmetics();
-    const die = $('die-face');
-    if (die) die.classList.remove('is-rolling', 'is-six-burst', 'is-penalty-shake');
+    lastDiceByColor = { red: 6, green: 6, yellow: 6, blue: 6 };
+    clearAllDieAnimClasses();
     S.saveActiveMatch(activeMatch);
     buildBoardSkeleton();
     showScreen('active-board');
@@ -1183,8 +1495,12 @@
     clearRollTimers();
     hideHandoffBanner();
     applyCosmetics();
-    const die = $('die-face');
-    if (die) die.classList.remove('is-rolling', 'is-six-burst', 'is-penalty-shake');
+    lastDiceByColor = { red: 6, green: 6, yellow: 6, blue: 6 };
+    const resumeCurr = E.getCurrentPlayer(activeMatch);
+    if (resumeCurr && activeMatch.dice >= 1 && activeMatch.dice <= 6) {
+      lastDiceByColor[resumeCurr.color] = activeMatch.dice;
+    }
+    clearAllDieAnimClasses();
     buildBoardSkeleton();
     showScreen('active-board');
     renderBoardAll();
@@ -1205,8 +1521,6 @@
     const myId = M.getPlayerId();
     return !!myId && onlineRoom.currentTurn === myId;
   }
-
-  const SEAT_INDEX_BY_COLOR = { red: 0, green: 1, yellow: 2, blue: 3 };
 
   function sortPlayersByServerSeat(list) {
     return list.slice().sort((a, b) => {
@@ -1500,8 +1814,7 @@
     clearRollTimers();
     hideHandoffBanner();
     applyCosmetics();
-    const die = $('die-face');
-    if (die) die.classList.remove('is-rolling', 'is-six-burst', 'is-penalty-shake');
+    clearAllDieAnimClasses();
     buildBoardSkeleton();
     showScreen('active-board');
     renderBoardAll();
@@ -1549,6 +1862,156 @@
       }
       if (typeof callback === 'function') callback();
     }, reducedMotion ? Math.round(160 / speed) : Math.round(680 / speed));
+  }
+
+  function closeReactionTray() {
+    if (reactionTrayCloseTimer) {
+      window.clearTimeout(reactionTrayCloseTimer);
+      reactionTrayCloseTimer = null;
+    }
+    const tray = $('reaction-tray');
+    const toggle = $('reaction-toggle-btn');
+    if (tray) tray.hidden = true;
+    if (toggle) {
+      toggle.classList.remove('is-open');
+      toggle.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function clearAllReactions() {
+    closeReactionTray();
+    Object.keys(activeReactionEls).forEach((pid) => {
+      const entry = activeReactionEls[pid];
+      if (entry && entry.timer) window.clearTimeout(entry.timer);
+      if (entry && entry.el && entry.el.parentNode) entry.el.parentNode.removeChild(entry.el);
+      delete activeReactionEls[pid];
+    });
+  }
+
+  function updateReactionButtonUI() {
+    const toggle = $('reaction-toggle-btn');
+    const onCooldown = Date.now() < reactionCooldownUntil;
+    if (toggle) {
+      toggle.classList.toggle('is-muted', !!settings.muteReactions);
+      toggle.classList.toggle('is-cooldown', onCooldown);
+    }
+    document.querySelectorAll('#reaction-tray .reaction-choice').forEach((btn) => {
+      btn.disabled = onCooldown;
+    });
+  }
+
+  function showReactionBubble(playerId, reactionId) {
+    if (!isOnlineGame || currentScreen !== 'active-board' || !activeMatch) return;
+    if (settings.muteReactions) return;
+    const emoji = REACTION_EMOJIS[reactionId];
+    if (!emoji) return;
+
+    const sender = activeMatch.players.find((p) => p.playerId === playerId);
+    if (!sender) return;
+
+    const canonicalSeat = getCanonicalSeat(sender.color);
+    const visualSlot = getVisualSlot(canonicalSeat, getLocalSeat(activeMatch));
+    const trayEl = $(TRAY_SLOT_IDS[visualSlot]);
+    if (!trayEl) return;
+
+    // Replace any existing reaction from this same player
+    const prev = activeReactionEls[playerId];
+    if (prev) {
+      if (prev.timer) window.clearTimeout(prev.timer);
+      if (prev.el && prev.el.parentNode) prev.el.parentNode.removeChild(prev.el);
+      delete activeReactionEls[playerId];
+    }
+
+    const bubble = document.createElement('div');
+    const isRightSide = visualSlot === 1 || visualSlot === 2;
+    bubble.className = `reaction-bubble reaction-bubble--${reactionId}${isRightSide ? ' reaction-bubble--left' : ''}`;
+    bubble.setAttribute('aria-hidden', 'true');
+
+    const emojiSpan = document.createElement('span');
+    emojiSpan.className = 'reaction-bubble__emoji';
+    emojiSpan.textContent = emoji;
+    bubble.appendChild(emojiSpan);
+
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reducedMotion && reactionId === 'cry') {
+      const tear = document.createElement('span');
+      tear.className = 'reaction-tear';
+      bubble.appendChild(tear);
+    } else if (!reducedMotion && reactionId === 'party') {
+      const palette = ['#D9383A', '#1F6E4A', '#FFD859', '#2463B8', '#F58529', '#DD2A7B'];
+      const bursts = [
+        { dx: '-24px', dy: '-20px', rot: '110deg' },
+        { dx: '24px', dy: '-18px', rot: '-95deg' },
+        { dx: '-28px', dy: '4px', rot: '75deg' },
+        { dx: '28px', dy: '6px', rot: '-120deg' },
+        { dx: '-8px', dy: '-28px', rot: '160deg' },
+        { dx: '12px', dy: '-26px', rot: '-150deg' }
+      ];
+      bursts.forEach((b, idx) => {
+        const piece = document.createElement('span');
+        piece.className = 'reaction-confetti';
+        piece.style.setProperty('--dx', b.dx);
+        piece.style.setProperty('--dy', b.dy);
+        piece.style.setProperty('--rot', b.rot);
+        piece.style.setProperty('--c', palette[idx % palette.length]);
+        bubble.appendChild(piece);
+      });
+    }
+
+    trayEl.appendChild(bubble);
+
+    const cleanupMs = reducedMotion ? 1500 : 2100;
+    const timer = window.setTimeout(() => {
+      if (bubble.parentNode) bubble.parentNode.removeChild(bubble);
+      if (activeReactionEls[playerId] && activeReactionEls[playerId].el === bubble) {
+        delete activeReactionEls[playerId];
+      }
+    }, cleanupMs);
+
+    activeReactionEls[playerId] = { el: bubble, timer };
+  }
+
+  function sendQuickReaction(reactionId, btnEl) {
+    if (!isOnlineGame || !activeMatch || activeMatch.status !== 'ACTIVE') return;
+    if (!REACTION_EMOJIS[reactionId]) return;
+    if (Date.now() < reactionCooldownUntil) {
+      showToast('Wait a moment before reacting again', 1100);
+      return;
+    }
+
+    // Play the reaction animation once inside the tray
+    if (btnEl) {
+      const em = btnEl.querySelector('.reaction-choice__emoji');
+      if (em) {
+        em.setAttribute('data-reaction', reactionId);
+        em.classList.remove('is-playing');
+        void em.offsetWidth;
+        em.classList.add('is-playing');
+        window.setTimeout(() => em.classList.remove('is-playing'), 460);
+      }
+    }
+
+    A.play('tap');
+    haptic('tap');
+    reactionCooldownUntil = Date.now() + REACTION_COOLDOWN_MS;
+    if (reactionCooldownTimer) window.clearTimeout(reactionCooldownTimer);
+    updateReactionButtonUI();
+    reactionCooldownTimer = window.setTimeout(() => {
+      reactionCooldownTimer = null;
+      updateReactionButtonUI();
+    }, REACTION_COOLDOWN_MS + 40);
+
+    if (reactionTrayCloseTimer) window.clearTimeout(reactionTrayCloseTimer);
+    reactionTrayCloseTimer = window.setTimeout(() => {
+      reactionTrayCloseTimer = null;
+      closeReactionTray();
+    }, 390);
+
+    if (M && typeof M.sendReaction === 'function') {
+      M.sendReaction(reactionId).catch((err) => {
+        showToast((err && err.message) || 'Could not send reaction', 1500);
+      });
+    }
   }
 
   function handleOnlineEvent(eventName, data) {
@@ -1619,6 +2082,13 @@
     if (eventName === 'turn:skipped') {
       if (isOnlineGame && currentScreen === 'active-board') {
         showToast(data.reason === 'timeout' ? 'Turn timer expired — turn passed' : 'Disconnected player turn skipped', 1800);
+      }
+      return;
+    }
+
+    if (eventName === 'room:reaction') {
+      if (data && data.playerId && data.reactionId) {
+        showReactionBubble(String(data.playerId), String(data.reactionId));
       }
       return;
     }
@@ -1982,11 +2452,11 @@
     const speed = getAnimSpeed();
     const targetRoll = Math.floor(Math.random() * 6) + 1;
     const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const die = $('die-face');
-    const cube = ensureDieCube();
+    const rollColor = curr.color;
+    const { die, cube } = getDieTarget(rollColor);
 
     if (!reducedMotion && die && cube) {
-      snapDieToFace(activeMatch.dice);
+      snapSpecificDie(die, cube, activeMatch.dice || lastDiceByColor[rollColor]);
       die.classList.remove('is-ready', 'is-six-burst', 'is-penalty-shake', 'is-rolling');
       void die.offsetWidth;
 
@@ -2017,13 +2487,14 @@
       }
 
       if (die) die.classList.remove('is-rolling');
-      snapDieToFace(targetRoll);
+      lastDiceByColor[rollColor] = targetRoll;
+      snapSpecificDie(die, cube, targetRoll);
 
       const result = E.rollDice(activeMatch, targetRoll, settings);
       S.saveActiveMatch(activeMatch);
 
       if (result.forfeited) {
-        triggerDieClass('is-penalty-shake');
+        triggerDieClass('is-penalty-shake', rollColor);
         A.play('penalty');
         haptic('penalty');
         showToast(`Three 6s! ${curr.name} forfeited turn`, 2000);
@@ -2044,7 +2515,7 @@
       }
 
       if (result.roll === 6 && !reducedMotion) {
-        triggerDieClass('is-six-burst');
+        triggerDieClass('is-six-burst', rollColor);
       }
 
       if (result.noMoves) {
@@ -2420,9 +2891,18 @@
     document.querySelectorAll('#settings-speed-btns [data-speed]').forEach((btn) => {
       btn.classList.toggle('is-selected', Number(btn.dataset.speed) === speed);
     });
-    const coinsBadge = $('settings-shop-coins');
-    if (coinsBadge) {
-      coinsBadge.textContent = `${S.getStats().totalCoins.toLocaleString()} Coins`;
+    const emailEl = $('settings-email-value');
+    const changeBtn = $('settings-change-email-btn');
+    const removeBtn = $('settings-remove-email-btn');
+    const savedEmail = S.getUserEmail();
+    if (emailEl) {
+      emailEl.textContent = savedEmail || 'Playing as guest';
+    }
+    if (changeBtn) {
+      changeBtn.textContent = savedEmail ? 'Change email' : 'Add email';
+    }
+    if (removeBtn) {
+      removeBtn.hidden = !savedEmail;
     }
   }
 
@@ -2530,6 +3010,7 @@
     haptic('home');
     renderShop();
     refreshSettings();
+    refreshHomeCoins(true);
     showToast(`Unlocked ${item.name}!`);
   }
 
@@ -2601,6 +3082,13 @@
     });
 
     // Home Menu
+    const homeCoinsBtn = $('home-coins-btn');
+    if (homeCoinsBtn) {
+      homeCoinsBtn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        openShopModal();
+      });
+    }
     $('home-theme-btn').addEventListener('click', () => {
       A.play('tap'); haptic('tap');
       settings.darkTheme = !settings.darkTheme;
@@ -2893,9 +3381,9 @@
     $('lobby-tab-solo').addEventListener('click', () => {
       A.play('tap'); haptic('tap');
       lobby.mode = 'solo';
-      lobby.seats.red.role = 'Human';
+      lobby.seats.red.role = 'Bot';
       lobby.seats.green.role = 'Bot';
-      lobby.seats.yellow.role = 'Bot';
+      lobby.seats.yellow.role = 'Human';
       lobby.seats.blue.role = 'Bot';
       S.saveLobby(lobby);
       refreshLobby();
@@ -3075,8 +3563,42 @@
         if (key === 'safeStarCells' && activeMatch && activeMatch.status === 'ACTIVE') {
           renderBoardAll();
         }
+        if (key === 'muteReactions') {
+          updateReactionButtonUI();
+          if (settings.muteReactions) clearAllReactions();
+        }
       });
     });
+
+    // Quick Emoji Reactions (online matches only)
+    const reactToggleBtn = $('reaction-toggle-btn');
+    const reactTray = $('reaction-tray');
+    if (reactToggleBtn && reactTray) {
+      reactToggleBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!isOnlineGame || !activeMatch || activeMatch.status !== 'ACTIVE') return;
+        A.play('tap'); haptic('tap');
+        if (reactionTrayCloseTimer) {
+          window.clearTimeout(reactionTrayCloseTimer);
+          reactionTrayCloseTimer = null;
+        }
+        const willOpen = reactTray.hidden;
+        reactTray.hidden = !willOpen;
+        reactToggleBtn.classList.toggle('is-open', willOpen);
+        reactToggleBtn.setAttribute('aria-expanded', String(willOpen));
+      });
+      reactTray.addEventListener('click', (e) => {
+        e.stopPropagation();
+      });
+      reactTray.querySelectorAll('.reaction-choice[data-reaction]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sendQuickReaction(btn.dataset.reaction, btn);
+        });
+      });
+      document.addEventListener('click', () => {
+        if (!reactTray.hidden) closeReactionTray();
+      });
+    }
 
     // Animation speed selector
     document.querySelectorAll('#settings-speed-btns [data-speed]').forEach((btn) => {
@@ -3091,11 +3613,97 @@
       });
     });
 
+    // Local Email Login screen & Settings email controls
+    const loginThemeBtn = $('login-theme-btn');
+    if (loginThemeBtn) {
+      loginThemeBtn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        settings.darkTheme = !settings.darkTheme;
+        S.saveSettings(settings);
+        applyTheme(settings.darkTheme);
+      });
+    }
+    const loginForm = $('login-form');
+    if (loginForm) {
+      loginForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        submitLocalEmail();
+      });
+    }
+    const loginInput = $('login-email-input');
+    if (loginInput) {
+      loginInput.addEventListener('input', () => {
+        loginInput.classList.remove('is-invalid');
+        const errEl = $('login-email-error');
+        if (errEl) errEl.hidden = true;
+      });
+      loginInput.addEventListener('focus', () => {
+        window.setTimeout(() => {
+          try { loginInput.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+        }, 220);
+      });
+    }
+    const loginGuestBtn = $('login-guest-btn');
+    if (loginGuestBtn) {
+      loginGuestBtn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        if (loginReturnScreen) {
+          const dest = loginReturnScreen;
+          loginReturnScreen = null;
+          showScreen(dest);
+          return;
+        }
+        S.markLoginGuest();
+        showScreen('home-menu');
+      });
+    }
+    const changeEmailBtn = $('settings-change-email-btn');
+    if (changeEmailBtn) {
+      changeEmailBtn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        loginReturnScreen = 'settings-rules';
+        showScreen('login');
+      });
+    }
+    const removeEmailBtn = $('settings-remove-email-btn');
+    if (removeEmailBtn) {
+      removeEmailBtn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        S.clearLocalEmail();
+        settings = S.getSettings();
+        refreshSettings();
+        showToast('Email removed. Your stats and settings were kept.');
+      });
+    }
+
+    // Share LudoX (Settings)
+    const shareLinkBtn = $('settings-share-link-btn');
+    if (shareLinkBtn) {
+      shareLinkBtn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        if (S.shareAppLink()) return;
+        const shareText = 'Play LudoX with me! Download:\nhttps://github.com/arunaksha73/LudoX/releases/latest/download/LudoX.apk';
+        if (navigator.share) {
+          navigator.share({ title: 'Play LudoX with me!', text: shareText }).catch(() => {
+            showToast('Unable to open share sheet.');
+          });
+        } else {
+          M.copyInviteLink(shareText).then((ok) => {
+            showToast(ok ? 'Download link copied!' : 'Unable to share link.');
+          });
+        }
+      });
+    }
+    const sendApkBtn = $('settings-send-apk-btn');
+    if (sendApkBtn) {
+      sendApkBtn.addEventListener('click', () => {
+        A.play('tap'); haptic('tap');
+        if (S.shareAppApk()) return;
+        showToast('Open LudoX on Android to send the APK.');
+      });
+    }
+
     // Themes & Dice Shop modal
-    $('settings-shop-btn').addEventListener('click', () => {
-      A.play('tap'); haptic('tap');
-      openShopModal();
-    });
     $('shop-close-btn').addEventListener('click', () => { A.play('tap'); $('modal-shop').hidden = true; });
     $('modal-shop').addEventListener('click', (e) => { if (e.target === $('modal-shop')) $('modal-shop').hidden = true; });
 
@@ -3133,6 +3741,7 @@
       $('modal-reset-stats').hidden = true;
       refreshStats();
       refreshSettings();
+      refreshHomeCoins(true);
       showToast('Statistics reset');
     });
     $('reset-stats-cancel').addEventListener('click', () => { $('modal-reset-stats').hidden = true; });
@@ -3161,8 +3770,22 @@
         return 'handled';
       }
       if (currentScreen === 'active-board') {
+        const reactTray = $('reaction-tray');
+        if (reactTray && !reactTray.hidden) {
+          closeReactionTray();
+          return 'handled';
+        }
         $('modal-leave').hidden = false;
         return 'handled';
+      }
+      if (currentScreen === 'login') {
+        if (loginReturnScreen) {
+          const dest = loginReturnScreen;
+          loginReturnScreen = null;
+          showScreen(dest);
+          return 'handled';
+        }
+        return 'exit';
       }
       if (currentScreen === 'settings-rules') {
         showScreen(settingsReturnScreen);
@@ -3178,11 +3801,11 @@
       A.pauseAll();
       clearAiTimer();
       clearRollTimers();
+      clearAllReactions();
       hideHandoffBanner();
       isBusy = false;
       S.setKeepScreenOn(false);
-      const die = $('die-face');
-      if (die) die.classList.remove('is-rolling', 'is-six-burst', 'is-penalty-shake');
+      clearAllDieAnimClasses();
       stopMatchTimer();
       stopOnlineTimer();
       if (!isOnlineGame && activeMatch && activeMatch.status === 'ACTIVE') {
@@ -3196,6 +3819,9 @@
       applyAnimSpeed();
       applyCosmetics();
       A.syncMusic();
+      if (currentScreen === 'home-menu') {
+        refreshHomeCoins(true);
+      }
       if (currentScreen === 'active-board') {
         S.setKeepScreenOn(true);
         startMatchTimer();
@@ -3223,16 +3849,20 @@
       });
     }
     bindEvents();
-    refreshHomeMenu();
-    showScreen('home-menu');
-    A.syncMusic();
-
-    // If app was cold-started via a WhatsApp / App Link invite URL, auto-route to join!
-    if (M) {
-      const pendingCode = M.consumePendingInvite();
-      if (pendingCode) {
-        handleIncomingDeepLink(pendingCode);
-      }
+    const pendingCode = M ? M.consumePendingInvite() : '';
+    if (pendingCode) {
+      refreshHomeMenu();
+      showScreen('home-menu');
+      A.syncMusic();
+      handleIncomingDeepLink(pendingCode);
+    } else if (!S.hasCompletedLogin()) {
+      loginReturnScreen = null;
+      showScreen('login');
+      A.syncMusic();
+    } else {
+      refreshHomeMenu();
+      showScreen('home-menu');
+      A.syncMusic();
     }
   }
 

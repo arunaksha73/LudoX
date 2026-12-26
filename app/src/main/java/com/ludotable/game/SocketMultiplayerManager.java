@@ -312,6 +312,7 @@ public class SocketMultiplayerManager {
         });
 
         s.on("room:state", args -> forwardJsonEvent("room:state", args));
+        s.on("room:reaction", args -> forwardJsonEvent("room:reaction", args));
         s.on("room:expired", args -> {
             prefs.edit().remove(KEY_ACTIVE_ROOM).apply();
             forwardJsonEvent("room:expired", args);
@@ -497,6 +498,10 @@ public class SocketMultiplayerManager {
             o.put("actionId", actionId);
             return o;
         });
+    }
+
+    public void sendReaction(String reactionId) {
+        emitSimple("room:reaction", "reaction", () -> new JSONObject().put("reactionId", reactionId));
     }
 
     public void joinMatchmaking(String name, String avatar, int targetPlayers, String rulesJson) {

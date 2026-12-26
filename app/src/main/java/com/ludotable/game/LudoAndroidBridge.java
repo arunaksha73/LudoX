@@ -15,13 +15,28 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.widget.Toast;
+import androidx.core.content.FileProvider;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class LudoAndroidBridge {
 
     private static final String PREFS_NAME = "ludo_table_prefs";
+    private static final String SHARE_DIR_NAME = "share";
+    private static final String PROMO_ASSET_PATH = "share/ludox-promo.png";
+    private static final String PROMO_FILE_NAME = "ludox-promo.png";
+    private static final String SHARED_APK_NAME = "LudoX.apk";
+    private static final String SHARE_LINK_TEXT =
+            "Play LudoX with me! Download:\nhttps://github.com/arunaksha73/LudoX/releases/latest/download/LudoX.apk";
+
     private final MainActivity activity;
     private final SharedPreferences prefs;
     private final SocketMultiplayerManager multiplayer;
+    private final AtomicBoolean shareBusy = new AtomicBoolean(false);
 
     public LudoAndroidBridge(MainActivity activity, SocketMultiplayerManager multiplayer) {
         this.activity = activity;
@@ -177,6 +192,148 @@ public class LudoAndroidBridge {
     }
 
     @JavascriptInterface
+    public void shareAppLink() {
+        if (!shareBusy.compareAndSet(false, true)) return;
+        Thread worker = new Thread(() -> {
+            try {
+                File shareDir = new File(activity.getCacheDir(), SHARE_DIR_NAME);
+                if (!shareDir.exists() && !shareDir.mkdirs()) {
+                    throw new IllegalStateException("Could not create share cache folder.");
+                }
+                File promoFile = new File(shareDir, PROMO_FILE_NAME);
+                File tmpFile = new File(shareDir, PROMO_FILE_NAME + ".tmp");
+                try (InputStream in = activity.getAssets().open(PROMO_ASSET_PATH);
+                     OutputStream out = new FileOutputStream(tmpFile)) {
+                    byte[] buf = new byte[16 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                    }
+                    out.flush();
+                }
+                replaceFileAtomically(tmpFile, promoFile);
+                final Uri uri = FileProvider.getUriForFile(
+                        activity,
+                        activity.getPackageName() + ".fileprovider",
+                        promoFile
+                );
+                activity.runOnUiThread(() -> {
+                    try {
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType("image/png");
+                        send.putExtra(Intent.EXTRA_SUBJECT, "Play LudoX with me!");
+                        send.putExtra(Intent.EXTRA_TEXT, SHARE_LINK_TEXT);
+                        send.putExtra(Intent.EXTRA_STREAM, uri);
+                        send.setClipData(ClipData.newRawUri("LudoX", uri));
+                        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent chooser = Intent.createChooser(send, "Share LudoX");
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        activity.startActivity(chooser);
+                    } catch (Throwable t) {
+                        Toast.makeText(activity, "Unable to open share sheet.", Toast.LENGTH_SHORT).show();
+                    } finally {
+                        shareBusy.set(false);
+                    }
+                });
+            } catch (Throwable t) {
+                activity.runOnUiThread(() -> {
+                    shareBusy.set(false);
+                    Toast.makeText(activity, "Unable to share LudoX link.", Toast.LENGTH_SHORT).show();
+                });
+            }
+        }, "ludox-share-link");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    @JavascriptInterface
+    public void shareAppApk() {
+        if (!shareBusy.compareAndSet(false, true)) return;
+        activity.runOnUiThread(() ->
+                Toast.makeText(activity, "Preparing LudoX.apk…", Toast.LENGTH_SHORT).show()
+        );
+        Thread worker = new Thread(() -> {
+            try {
+                String sourcePath = activity.getApplicationInfo().sourceDir;
+                if (sourcePath == null || sourcePath.isEmpty()) {
+                    throw new IllegalStateException("Installed APK path unavailable.");
+                }
+                File sourceApk = new File(sourcePath);
+                if (!sourceApk.exists() || !sourceApk.canRead() || sourceApk.length() <= 0) {
+                    throw new IllegalStateException("Installed APK cannot be read.");
+                }
+                File shareDir = new File(activity.getCacheDir(), SHARE_DIR_NAME);
+                if (!shareDir.exists() && !shareDir.mkdirs()) {
+                    throw new IllegalStateException("Could not create share cache folder.");
+                }
+                File outApk = new File(shareDir, SHARED_APK_NAME);
+                File tmpApk = new File(shareDir, SHARED_APK_NAME + ".tmp");
+                copyFile(sourceApk, tmpApk);
+                replaceFileAtomically(tmpApk, outApk);
+                if (!outApk.exists() || outApk.length() <= 0) {
+                    throw new IllegalStateException("Copied APK is empty.");
+                }
+                final Uri uri = FileProvider.getUriForFile(
+                        activity,
+                        activity.getPackageName() + ".fileprovider",
+                        outApk
+                );
+                activity.runOnUiThread(() -> {
+                    try {
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType("application/vnd.android.package-archive");
+                        send.putExtra(Intent.EXTRA_SUBJECT, "LudoX APK");
+                        send.putExtra(Intent.EXTRA_STREAM, uri);
+                        send.setClipData(ClipData.newRawUri(SHARED_APK_NAME, uri));
+                        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent chooser = Intent.createChooser(send, "Send LudoX APK");
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        activity.startActivity(chooser);
+                    } catch (Throwable t) {
+                        Toast.makeText(activity, "Unable to open share sheet.", Toast.LENGTH_SHORT).show();
+                    } finally {
+                        shareBusy.set(false);
+                    }
+                });
+            } catch (Throwable t) {
+                activity.runOnUiThread(() -> {
+                    shareBusy.set(false);
+                    Toast.makeText(activity, "Unable to share LudoX APK.", Toast.LENGTH_SHORT).show();
+                });
+            }
+        }, "ludox-share-apk");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private static void replaceFileAtomically(File tmp, File target) throws Exception {
+        if (target.exists() && !target.delete()) {
+            // Fall through to copy overwrite if filesystem disallows pre-delete
+            copyFile(tmp, target);
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return;
+        }
+        if (!tmp.renameTo(target)) {
+            copyFile(tmp, target);
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+        }
+    }
+
+    private static void copyFile(File src, File dst) throws Exception {
+        try (InputStream in = new FileInputStream(src);
+             OutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            out.flush();
+        }
+    }
+
+    @JavascriptInterface
     public void mpShareInvite(String roomCode, String inviteUrl) {
         if (roomCode == null || roomCode.trim().isEmpty()) return;
         final String message = OnlineConfig.buildShareMessage(roomCode, inviteUrl);
@@ -288,6 +445,11 @@ public class LudoAndroidBridge {
     @JavascriptInterface
     public void mpMovePawn(int pawnIdx, String actionId) {
         if (multiplayer != null) multiplayer.movePawn(pawnIdx, actionId);
+    }
+
+    @JavascriptInterface
+    public void mpSendReaction(String reactionId) {
+        if (multiplayer != null) multiplayer.sendReaction(reactionId);
     }
 
     @JavascriptInterface

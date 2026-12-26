@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Debug builds only: allows LAN IP HTTP testing (e.g. -PLUDOX_SERVER_URL=http://10.x.x.x:3000). Release keeps HTTPS-only. -->
-<network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
-</network-security-config>

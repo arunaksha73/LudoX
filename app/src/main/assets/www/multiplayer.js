@@ -698,6 +698,21 @@
     return promise;
   }
 
+  function sendReaction(reactionId) {
+    const id = String(reactionId || '').trim();
+    const promise = enqueue('reaction');
+    if (hasSocketBridge()) {
+      if (typeof window.AndroidBridge.mpSendReaction === 'function') {
+        window.AndroidBridge.mpSendReaction(id);
+      } else {
+        settle('reaction', false, { ok: false, error: 'Reactions require an updated app version.' });
+      }
+    } else {
+      wsQueueOrEmit('room:reaction', 'reaction', { reactionId: id });
+    }
+    return promise;
+  }
+
   function joinMatchmaking(name, avatar, targetPlayers, rules) {
     const cleanName = saveLocalName(name || getLocalName() || 'Player') || 'Player';
     const promise = enqueue('mm_join');
@@ -838,6 +853,7 @@
     startGame,
     rollDice,
     movePawn,
+    sendReaction,
     joinMatchmaking,
     cancelMatchmaking,
     consumePendingInvite,

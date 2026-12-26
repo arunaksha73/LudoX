@@ -3,16 +3,70 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Ludo Table</title>
+  <title>LudoX</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div class="app-root">
 
+    <!-- ==================== 0. LOCAL EMAIL LOGIN ==================== -->
+    <section id="screen-login" class="screen screen--login" hidden aria-label="Local Account Sign In">
+      <header class="top-header" style="justify-content:flex-end;">
+        <button id="login-theme-btn" type="button" class="btn-icon pressable" aria-label="Toggle dark theme">
+          <span data-icon="dark_mode" class="icon" style="width:20px;height:20px;"></span>
+        </button>
+      </header>
+
+      <div class="login-body">
+        <div class="flex flex-col items-center text-center gap-md">
+          <div class="hero-logo" aria-hidden="true">
+            <span class="bg-ludo-red"></span>
+            <span class="bg-ludo-green"></span>
+            <span class="bg-ludo-blue"></span>
+            <span class="bg-ludo-yellow"></span>
+          </div>
+          <div class="flex flex-col gap-xs">
+            <h1 class="home-brand-title" style="margin:0;">Ludo<span class="home-brand-x">X</span></h1>
+            <p id="login-subtitle" class="text-body-md text-muted" style="margin:0;max-width:290px;">Add your email to label your local progress on this device.</p>
+          </div>
+        </div>
+
+        <form id="login-form" class="card login-card" novalidate>
+          <div class="flex flex-col gap-xs">
+            <label for="login-email-input" class="font-title text-title-md">Email address</label>
+            <input
+              id="login-email-input"
+              type="email"
+              class="text-input login-input"
+              placeholder="you@example.com"
+              autocomplete="email"
+              inputmode="email"
+              autocapitalize="none"
+              spellcheck="false"
+              maxlength="254"
+              aria-describedby="login-email-error login-privacy-note"
+            />
+            <div id="login-email-error" class="field-error" role="alert" hidden></div>
+          </div>
+
+          <button id="login-continue-btn" type="submit" class="btn-primary pressable">Continue</button>
+          <button id="login-guest-btn" type="button" class="btn-secondary pressable">Play as guest</button>
+
+          <p id="login-privacy-note" class="login-note text-label-sm text-muted">Your email is saved only on this device.</p>
+        </form>
+      </div>
+    </section>
+
     <!-- ==================== 1. HOME MENU ==================== -->
     <section id="screen-home-menu" class="screen screen--home" aria-label="Home Menu">
       <header class="top-header">
-        <span class="pill pill--offline">Offline &amp; Online</span>
+        <button id="home-coins-btn" type="button" class="btn-icon coin-balance pressable" aria-label="Coin balance — open Themes and Dice Shop">
+          <svg class="coin-svg" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="10" fill="#E6A019" stroke="var(--ink-border)" stroke-width="1.8" />
+            <path d="M12 6.4l1.55 3.15 3.47.5-2.51 2.45.59 3.46L12 14.32l-3.1 1.64.59-3.46-2.51-2.45 3.47-.5L12 6.4z" fill="var(--on-ludo-yellow)" />
+          </svg>
+          <span id="home-coins-value" class="coin-balance__value tabular-nums">0</span>
+        </button>
         <button id="home-theme-btn" type="button" class="btn-icon pressable" aria-label="Toggle dark theme">
           <span data-icon="dark_mode" class="icon" style="width:20px;height:20px;"></span>
         </button>
@@ -26,7 +80,7 @@
           <span class="bg-ludo-yellow"></span>
         </div>
         <div class="flex flex-col gap-xs">
-          <h1 class="font-display text-display-lg-mobile" style="margin:0;">Ludo Table</h1>
+          <h1 class="home-brand-title" style="margin:0;">Ludo<span class="home-brand-x">X</span></h1>
           <p class="text-body-md text-muted" style="margin:0;max-width:290px;">Classic tabletop Ludo for solo AI matches and local pass-and-play.</p>
         </div>
       </div>
@@ -96,14 +150,14 @@
     </section>
 
     <!-- ==================== 2. HOME MODE LOBBY ==================== -->
-    <section id="screen-home-lobby" class="screen" hidden aria-label="Mode Lobby">
+    <section id="screen-home-lobby" class="screen screen--lobby" hidden aria-label="Mode Lobby">
       <header class="top-header">
         <div class="flex items-center gap-sm">
-          <button id="lobby-back-btn" type="button" class="lobby-logo pressable" aria-label="Back to home menu">
-            <span data-icon="casino" class="icon" style="width:20px;height:20px;"></span>
+          <button id="lobby-back-btn" type="button" class="btn-icon pressable" aria-label="Back to home menu">
+            <span data-icon="arrow_back" class="icon" style="width:20px;height:20px;"></span>
           </button>
           <div>
-            <h1 class="font-headline text-headline-md" style="margin:0;">Ludo Table</h1>
+            <h1 class="font-headline text-headline-md" style="margin:0;">LudoX</h1>
             <p class="text-label-sm text-muted" style="margin:0;">Family Table</p>
           </div>
         </div>
@@ -112,68 +166,62 @@
         </button>
       </header>
 
-      <button id="lobby-resume-btn" type="button" class="resume-banner pressable" hidden>
-        <div class="flex items-center gap-md min-w-0">
-          <span class="resume-icon">
-            <span data-icon="play_arrow" class="icon" style="width:18px;height:18px;"></span>
-          </span>
-          <div class="min-w-0">
-            <div class="font-title text-title-md">Resume Saved Table</div>
-            <div id="lobby-resume-meta" class="text-label-sm text-muted tabular-nums">Turn 1 · Resume</div>
+      <main class="lobby-main">
+        <button id="lobby-resume-btn" type="button" class="resume-banner pressable" hidden>
+          <div class="flex items-center gap-md min-w-0">
+            <span class="resume-icon">
+              <span data-icon="play_arrow" class="icon" style="width:18px;height:18px;"></span>
+            </span>
+            <div class="min-w-0">
+              <div class="font-title text-title-md">Resume Saved Table</div>
+              <div id="lobby-resume-meta" class="text-label-sm text-muted tabular-nums">Turn 1 · Resume</div>
+            </div>
+          </div>
+          <span data-icon="chevron_right" class="icon shrink-0" style="width:20px;height:20px;"></span>
+        </button>
+
+        <div role="tablist" aria-label="Play modes" class="tablist">
+          <button id="lobby-tab-local" role="tab" type="button" aria-selected="true" class="mode-tab is-active" data-mode="local">
+            <span data-icon="group" class="icon" style="width:16px;height:16px;"></span>
+            <span>Pass &amp; Play</span>
+          </button>
+          <button id="lobby-tab-solo" role="tab" type="button" aria-selected="false" class="mode-tab" data-mode="solo">
+            <span data-icon="smart_toy" class="icon" style="width:16px;height:16px;"></span>
+            <span>Solo vs Bots</span>
+          </button>
+        </div>
+
+        <div class="flex flex-col gap-sm">
+          <div class="flex items-center justify-between gap-sm">
+            <h2 class="font-title text-title-md" style="margin:0;">Players</h2>
+            <div id="lobby-count-presets" class="count-presets" role="group" aria-label="Player count">
+              <button type="button" class="count-preset-btn" data-count="2" aria-pressed="false">2P</button>
+              <button type="button" class="count-preset-btn" data-count="3" aria-pressed="false">3P</button>
+              <button type="button" class="count-preset-btn is-active" data-count="4" aria-pressed="true">4P</button>
+            </div>
+          </div>
+          <div id="lobby-seats-grid" class="seat-list">
+            <!-- Populated dynamically by app.js -->
           </div>
         </div>
-        <span data-icon="chevron_right" class="icon shrink-0" style="width:20px;height:20px;"></span>
-      </button>
 
-      <main class="flex-1 flex flex-col">
-        <div class="card card--lg-gap">
-          <div class="flex flex-col gap-md">
-            <div role="tablist" aria-label="Play modes" class="tablist">
-              <button id="lobby-tab-local" role="tab" type="button" aria-selected="true" class="mode-tab is-active" data-mode="local">
-                <span data-icon="group" class="icon" style="width:16px;height:16px;"></span>
-                <span>Pass &amp; Play</span>
-              </button>
-              <button id="lobby-tab-solo" role="tab" type="button" aria-selected="false" class="mode-tab" data-mode="solo">
-                <span data-icon="smart_toy" class="icon" style="width:16px;height:16px;"></span>
-                <span>Solo vs Bots</span>
-              </button>
-            </div>
-            <p id="lobby-mode-subtitle" class="text-body-md text-muted" style="margin:0;">
-              Friends share this phone (2–4 players). Mix in bots anytime.
-            </p>
+        <div class="card--soft lobby-quick-row">
+          <div>
+            <div class="text-label-lg">Quick Start</div>
+            <div class="text-label-sm text-muted">Each player starts with 1 pawn on the board</div>
           </div>
-
-          <div class="flex flex-col gap-sm">
-            <div class="flex items-center justify-between gap-sm">
-              <h2 class="font-title text-title-md" style="margin:0;">Players</h2>
-              <div id="lobby-count-presets" class="count-presets" role="group" aria-label="Player count presets">
-                <button type="button" class="count-preset-btn" data-count="2" aria-pressed="false">2P</button>
-                <button type="button" class="count-preset-btn" data-count="3" aria-pressed="false">3P</button>
-                <button type="button" class="count-preset-btn is-active" data-count="4" aria-pressed="true">4P</button>
-              </div>
-            </div>
-            <div id="lobby-seats-grid" class="seat-list">
-              <!-- Populated dynamically by app.js -->
-            </div>
-            <div id="lobby-summary" class="lobby-summary text-label-sm text-muted tabular-nums"></div>
-          </div>
-
-          <div class="card--soft flex items-center justify-between gap-md">
-            <div>
-              <div class="text-label-lg">Quick Start</div>
-              <div class="text-label-sm text-muted">Each player starts with 1 pawn on the board</div>
-            </div>
-            <button id="lobby-quick-toggle" type="button" role="switch" aria-checked="false" aria-label="Toggle Quick Start mode" class="switch">
-              <span class="switch-knob"></span>
-            </button>
-          </div>
-
-          <button id="lobby-start-btn" type="button" class="btn-primary pressable">
-            <span data-icon="play_circle" class="icon" style="width:18px;height:18px;"></span>
-            <span id="lobby-start-label">Start Match · 4 Players</span>
+          <button id="lobby-quick-toggle" type="button" role="switch" aria-checked="false" aria-label="Toggle Quick Start mode" class="switch">
+            <span class="switch-knob"></span>
           </button>
         </div>
       </main>
+
+      <footer class="lobby-footer">
+        <button id="lobby-start-btn" type="button" class="btn-primary lobby-start-btn pressable">
+          <span data-icon="play_circle" class="icon" style="width:18px;height:18px;"></span>
+          <span id="lobby-start-label">Start Match · 4 Players</span>
+        </button>
+      </footer>
     </section>
 
     <!-- ==================== 2B. ONLINE MULTIPLAYER HUB ==================== -->
@@ -449,6 +497,17 @@
           <div id="online-timer-fill" class="online-timer-fill"></div>
         </div>
         <span id="online-timer-text" class="online-timer-text font-mono tabular-nums">30s</span>
+        <button id="reaction-toggle-btn" type="button" class="reaction-toggle-btn pressable" aria-label="Send quick reaction" aria-expanded="false" aria-controls="reaction-tray">
+          <span aria-hidden="true">😊</span>
+        </button>
+        <div id="reaction-tray" class="reaction-tray" hidden role="toolbar" aria-label="Quick emoji reactions">
+          <button type="button" class="reaction-choice" data-reaction="thumbs_up" aria-label="Thumbs up"><span class="reaction-choice__emoji" aria-hidden="true">👍</span></button>
+          <button type="button" class="reaction-choice" data-reaction="laugh" aria-label="Laugh"><span class="reaction-choice__emoji" aria-hidden="true">😂</span></button>
+          <button type="button" class="reaction-choice" data-reaction="wow" aria-label="Wow"><span class="reaction-choice__emoji" aria-hidden="true">😮</span></button>
+          <button type="button" class="reaction-choice" data-reaction="cry" aria-label="Cry"><span class="reaction-choice__emoji" aria-hidden="true">😢</span></button>
+          <button type="button" class="reaction-choice" data-reaction="angry" aria-label="Angry"><span class="reaction-choice__emoji" aria-hidden="true">😡</span></button>
+          <button type="button" class="reaction-choice" data-reaction="party" aria-label="Party"><span class="reaction-choice__emoji" aria-hidden="true">🎉</span></button>
+        </div>
       </div>
 
       <!-- Top Player Trays: Red & Green -->
@@ -514,7 +573,10 @@
 
         <section class="grid-2 items-stretch">
           <div class="reward-tile bg-soft-yellow">
-            <span data-icon="monetization_on" class="icon text-secondary" style="width:24px;height:24px;"></span>
+            <svg class="coin-svg" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <circle cx="12" cy="12" r="10" fill="#E6A019" stroke="var(--ink-border)" stroke-width="1.8" />
+              <path d="M12 6.4l1.55 3.15 3.47.5-2.51 2.45.59 3.46L12 14.32l-3.1 1.64.59-3.46-2.51-2.45 3.47-.5L12 6.4z" fill="var(--on-ludo-yellow)" />
+            </svg>
             <div>
               <div id="results-coins" class="font-mono text-mono-lg tabular-nums">+0</div>
               <div class="text-label-sm text-muted">Table Coins</div>
@@ -629,6 +691,16 @@
             </button>
           </div>
 
+          <div class="flex items-center justify-between gap-md">
+            <div class="flex items-center gap-sm">
+              <span data-icon="mood_off" class="icon text-primary" style="width:20px;height:20px;"></span>
+              <span class="text-label-lg">Mute Reactions</span>
+            </div>
+            <button data-setting="muteReactions" type="button" role="switch" aria-checked="false" aria-label="Toggle mute reactions" class="switch">
+              <span class="switch-knob"></span>
+            </button>
+          </div>
+
           <div class="flex flex-col gap-xs">
             <div class="flex items-center justify-between gap-sm">
               <span class="text-label-lg">Animation Speed</span>
@@ -639,6 +711,20 @@
               <button type="button" class="seg-btn" data-speed="1.5">1.5×</button>
               <button type="button" class="seg-btn" data-speed="2">2×</button>
             </div>
+          </div>
+        </section>
+
+        <section class="card" aria-label="Local Email Account">
+          <div class="flex items-center justify-between gap-sm">
+            <div class="min-w-0">
+              <div class="font-title text-title-md">Local Email</div>
+              <div id="settings-email-value" class="settings-email-value text-label-sm text-muted">Playing as guest</div>
+            </div>
+          </div>
+          <div class="text-label-sm text-muted">Your email is saved only on this device.</div>
+          <div class="settings-email-actions">
+            <button id="settings-change-email-btn" type="button" class="btn-secondary pressable">Change email</button>
+            <button id="settings-remove-email-btn" type="button" class="btn-secondary btn-danger-outline pressable" hidden>Remove my email</button>
           </div>
         </section>
 
@@ -654,21 +740,32 @@
           </div>
         </section>
 
-        <button id="settings-shop-btn" type="button" class="card card--row-btn pressable" aria-label="Open Themes and Dice Shop">
-          <span class="flex items-center gap-md min-w-0">
-            <span class="shop-entry-icon" aria-hidden="true">
-              <span data-icon="palette" class="icon" style="width:20px;height:20px;"></span>
-            </span>
-            <span class="text-left min-w-0">
-              <span class="font-title text-title-md" style="display:block;">Themes &amp; Dice Shop</span>
-              <span class="text-label-sm text-muted" style="display:block;">Board styles &amp; 3D dice skins</span>
-            </span>
-          </span>
-          <span class="flex items-center gap-xs shrink-0">
-            <span id="settings-shop-coins" class="pill pill--coins tabular-nums">0</span>
-            <span data-icon="chevron_right" class="icon" style="width:20px;height:20px;"></span>
-          </span>
-        </button>
+        <section class="card share-ludox-card" aria-label="Share LudoX">
+          <div class="share-ludox-header">
+            <div class="share-ludox-logo" aria-hidden="true">
+              <span class="bg-ludo-red"></span>
+              <span class="bg-ludo-green"></span>
+              <span class="bg-ludo-blue"></span>
+              <span class="bg-ludo-yellow"></span>
+            </div>
+            <div class="flex-1 min-w-0">
+              <h2 class="font-headline text-title-lg" style="margin:0;">Ludo<span class="home-brand-x">X</span></h2>
+              <div class="text-label-sm text-muted">Play Ludo with me!</div>
+            </div>
+          </div>
+          <div class="share-ludox-actions">
+            <button id="settings-share-link-btn" type="button" class="btn-primary pressable">
+              <span data-icon="share" class="icon" style="width:18px;height:18px;"></span>
+              <span>Share link</span>
+            </button>
+            <button id="settings-send-apk-btn" type="button" class="btn-secondary pressable">
+              <span class="icon" aria-hidden="true" style="width:18px;height:18px;">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v8.59l2.3-2.3a1 1 0 1 1 1.4 1.42l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.42L11 12.59V4a1 1 0 0 1 1-1zM5 17a1 1 0 0 1 1 1v1h12v-1a1 1 0 1 1 2 0v2a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1z"/></svg>
+              </span>
+              <span>Send APK</span>
+            </button>
+          </div>
+        </section>
 
         <section class="card creator-card" aria-label="Developer Information">
           <div class="creator-header">
@@ -917,11 +1014,14 @@
         </div>
 
         <div class="shop-balance-bar">
-          <span class="flex items-center gap-xs text-label-lg">
-            <span data-icon="monetization_on" class="icon text-secondary" style="width:18px;height:18px;"></span>
+          <span class="flex items-center gap-sm text-label-lg">
+            <svg class="coin-svg" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <circle cx="12" cy="12" r="10" fill="#E6A019" stroke="var(--ink-border)" stroke-width="1.8" />
+              <path d="M12 6.4l1.55 3.15 3.47.5-2.51 2.45.59 3.46L12 14.32l-3.1 1.64.59-3.46-2.51-2.45 3.47-.5L12 6.4z" fill="var(--on-ludo-yellow)" />
+            </svg>
             <span>Table Coins</span>
           </span>
-          <span id="shop-coins-balance" class="font-mono text-mono-lg tabular-nums">0</span>
+          <span id="shop-coins-balance" class="coin-balance__value tabular-nums">0</span>
         </div>
 
         <div class="flex flex-col gap-sm">

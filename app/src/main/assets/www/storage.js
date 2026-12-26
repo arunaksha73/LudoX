@@ -109,6 +109,34 @@
     } catch (_) {}
   }
 
+  function shareAppLink() {
+    try {
+      if (
+        typeof window.AndroidBridge === 'object' &&
+        window.AndroidBridge !== null &&
+        typeof window.AndroidBridge.shareAppLink === 'function'
+      ) {
+        window.AndroidBridge.shareAppLink();
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function shareAppApk() {
+    try {
+      if (
+        typeof window.AndroidBridge === 'object' &&
+        window.AndroidBridge !== null &&
+        typeof window.AndroidBridge.shareAppApk === 'function'
+      ) {
+        window.AndroidBridge.shareAppApk();
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   const DEFAULT_SETTINGS = {
     consecutiveSixPenalty: true,
     captureBonusTurn: true,
@@ -118,7 +146,8 @@
     hapticFeedback: true,
     darkTheme: false,
     gameSpeed: 1,
-    autoOpenOnSix: false
+    autoOpenOnSix: false,
+    muteReactions: false
   };
 
   const DEFAULT_COSMETICS = {
@@ -131,7 +160,7 @@
   const DEFAULT_PROFILE = {
     name: 'Maya',
     avatar: 'crown',
-    color: 'red',
+    color: 'yellow',
     tableSize: 4,
     difficulty: 'Medium'
   };
@@ -165,7 +194,9 @@
       STATS: 'ludo_stats',
       COSMETICS: 'ludo_cosmetics',
       ONLINE_NAME: 'ludo_online_name',
-      ONLINE_ROOM: 'ludo_online_room'
+      ONLINE_ROOM: 'ludo_online_room',
+      USER_EMAIL: 'ludo_user_email',
+      LOGIN_COMPLETED: 'ludo_login_completed'
     },
     get,
     set,
@@ -175,6 +206,8 @@
     setKeepScreenOn,
     exitApp,
     openExternalUrl,
+    shareAppLink,
+    shareAppApk,
     getSettings: () => Object.assign({}, DEFAULT_SETTINGS, get('ludo_settings', {})),
     saveSettings: (s) => set('ludo_settings', s),
     getCosmetics: () => {
@@ -223,7 +256,7 @@
     getStats: () => {
       const s = get('ludo_stats', null);
       if (!s || typeof s !== 'object') return JSON.parse(JSON.stringify(DEFAULT_STATS));
-      return {
+      const out = {
         totalWins: s.totalWins || 0,
         totalMatches: s.totalMatches || 0,
         totalCaptures: s.totalCaptures || 0,
@@ -231,8 +264,63 @@
         profiles: s.profiles && typeof s.profiles === 'object' ? s.profiles : {},
         recentMatches: Array.isArray(s.recentMatches) ? s.recentMatches : []
       };
+      if (typeof s.ownerEmail === 'string' && s.ownerEmail) out.ownerEmail = s.ownerEmail;
+      return out;
     },
     saveStats: (s) => set('ludo_stats', s),
-    resetStats: () => set('ludo_stats', JSON.parse(JSON.stringify(DEFAULT_STATS)))
+    resetStats: () => {
+      const fresh = JSON.parse(JSON.stringify(DEFAULT_STATS));
+      const email = readRaw('ludo_user_email').trim().toLowerCase();
+      if (email) fresh.ownerEmail = email;
+      set('ludo_stats', fresh);
+    },
+    normalizeEmail: (raw) => String(raw || '').trim().toLowerCase(),
+    isValidEmail: (raw) => {
+      const clean = String(raw || '').trim().toLowerCase();
+      if (!clean || clean.length > 254 || /\s/.test(clean)) return false;
+      return /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,}$/.test(clean);
+    },
+    getUserEmail: () => {
+      const raw = readRaw('ludo_user_email');
+      return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    },
+    hasCompletedLogin: () => {
+      return readRaw('ludo_login_completed') === 'true' || !!readRaw('ludo_user_email').trim();
+    },
+    markLoginGuest: () => {
+      writeRaw('ludo_login_completed', 'true');
+    },
+    linkLocalAccount: (rawEmail) => {
+      const clean = String(rawEmail || '').trim().toLowerCase();
+      if (!clean) return '';
+      writeRaw('ludo_user_email', clean);
+      writeRaw('ludo_login_completed', 'true');
+      // Link existing stats and settings in place without erasing any saved data
+      const existingStats = get('ludo_stats', null);
+      const statsToSave = existingStats && typeof existingStats === 'object'
+        ? Object.assign({}, existingStats, { ownerEmail: clean })
+        : Object.assign(JSON.parse(JSON.stringify(DEFAULT_STATS)), { ownerEmail: clean });
+      set('ludo_stats', statsToSave);
+      const existingSettings = get('ludo_settings', null);
+      const settingsToSave = existingSettings && typeof existingSettings === 'object'
+        ? Object.assign({}, existingSettings, { ownerEmail: clean })
+        : Object.assign({}, DEFAULT_SETTINGS, { ownerEmail: clean });
+      set('ludo_settings', settingsToSave);
+      return clean;
+    },
+    clearLocalEmail: () => {
+      remove('ludo_user_email');
+      writeRaw('ludo_login_completed', 'true');
+      const existingStats = get('ludo_stats', null);
+      if (existingStats && typeof existingStats === 'object' && 'ownerEmail' in existingStats) {
+        delete existingStats.ownerEmail;
+        set('ludo_stats', existingStats);
+      }
+      const existingSettings = get('ludo_settings', null);
+      if (existingSettings && typeof existingSettings === 'object' && 'ownerEmail' in existingSettings) {
+        delete existingSettings.ownerEmail;
+        set('ludo_settings', existingSettings);
+      }
+    }
   };
 })();
