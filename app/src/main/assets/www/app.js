@@ -137,6 +137,8 @@
   let landSoundTimer = null;
   let autoMoveTimer = null;
   let handoffTimer = null;
+  let hopTimer = null;
+  let activeHopRestore = null;
   let dieCubeEl = null;
   let dieSpinDir = 1;
   let seatDieRefs = {}; // color -> { btn, cube }
@@ -234,15 +236,32 @@
   }
 
   function applyAppVersion() {
-    const el = $('about-version-prefix');
-    if (!el) return;
     let version = '';
     try {
       if (window.AndroidBridge && typeof window.AndroidBridge.getAppVersion === 'function') {
         version = String(window.AndroidBridge.getAppVersion() || '').trim();
       }
     } catch (_) {}
-    el.textContent = version ? `Version ${version} · ` : '';
+    const aboutEl = $('about-version-prefix');
+    if (aboutEl) {
+      aboutEl.textContent = version ? `Version ${version} · ` : '';
+    }
+    const settingsEl = $('settings-version-text');
+    if (settingsEl) {
+      settingsEl.textContent = version
+        ? `Installed version: ${version}`
+        : 'Check GitHub Releases for the latest version';
+    }
+  }
+
+  function triggerUpdateCheck() {
+    A.play('tap');
+    haptic('tap');
+    if (window.AndroidBridge && typeof window.AndroidBridge.checkForUpdates === 'function') {
+      window.AndroidBridge.checkForUpdates();
+    } else {
+      showToast('In-app updates are available in the LudoX Android APK.');
+    }
   }
 
   function applyCosmetics() {
@@ -290,6 +309,18 @@
     }, wait);
   }
 
+  function cancelHopAnimation() {
+    if (hopTimer !== null) {
+      window.clearTimeout(hopTimer);
+      hopTimer = null;
+    }
+    if (typeof activeHopRestore === 'function') {
+      const restore = activeHopRestore;
+      activeHopRestore = null;
+      restore();
+    }
+  }
+
   function clearRollTimers() {
     if (rollTimer !== null) {
       window.clearTimeout(rollTimer);
@@ -300,6 +331,7 @@
       landSoundTimer = null;
     }
     clearAutoMoveTimer();
+    cancelHopAnimation();
   }
 
   function stopMatchTimer() {
@@ -1918,7 +1950,7 @@
     const emoji = REACTION_EMOJIS[reactionId];
     if (!emoji) return;
 
-    const sender = activeMatch.players.find((p) => p.playerId === playerId);
+    const sender = activeMatch.players.find((p) => p.uid === playerId);
     if (!sender) return;
 
     const canonicalSeat = getCanonicalSeat(sender.color);
@@ -2140,6 +2172,9 @@
 
       if (hasNewDice) {
         lastSeenDiceSeq = Number(diceEvt.seq);
+        if (hasNewAction) {
+          lastSeenActionSeq = Number(actionEvt.seq);
+        }
         isBusy = true;
         document.querySelectorAll('.is-turn-bounce').forEach((el) => el.classList.remove('is-turn-bounce'));
 
@@ -2280,14 +2315,36 @@
     });
   }
 
-  function leaveOnlineRoomFlow() {
+  function leaveOnlineRoomFlow(targetScreen) {
     stopOnlineTimer();
     isOnlineGame = false;
     onlineRoom = null;
+    activeMatch = null;
     onlineSubmitting = false;
     onlineFinishedShown = false;
+    lastSeenDiceSeq = 0;
+    lastSeenActionSeq = 0;
     M.leaveRoom();
-    showScreen('online-hub');
+    showScreen(targetScreen || 'online-hub');
+  }
+
+  function openLeaveModal() {
+    const titleEl = $('leave-title');
+    const descEl = $('leave-desc');
+    const confirmBtn = $('leave-confirm-btn');
+    const homeBtn = $('leave-home-btn');
+    if (isOnlineGame) {
+      if (titleEl) titleEl.textContent = 'Leave Online Match?';
+      if (descEl) descEl.textContent = 'Leaving ends your participation in this match and you will not be able to rejoin.';
+      if (confirmBtn) confirmBtn.textContent = 'Leave & Return to Online Hub';
+      if (homeBtn) homeBtn.textContent = 'Leave & Go to Home';
+    } else {
+      if (titleEl) titleEl.textContent = 'Pause Match?';
+      if (descEl) descEl.textContent = 'Your current turn and pawn positions are saved automatically on this device so you can continue anytime.';
+      if (confirmBtn) confirmBtn.textContent = 'Save & Return to Lobby';
+      if (homeBtn) homeBtn.textContent = 'Save & Go to Home';
+    }
+    $('modal-leave').hidden = false;
   }
 
   function handleIncomingDeepLink(roomCode) {
@@ -2574,7 +2631,9 @@
   }
 
   function animateHopSteps(color, pawnIdx, path, onDone) {
-    const player = activeMatch.players.find((p) => p.color === color);
+    cancelHopAnimation();
+    const matchRef = activeMatch;
+    const player = matchRef && matchRef.players.find((p) => p.color === color);
     if (!player || !path || path.length === 0) {
       onDone();
       return;
@@ -2582,10 +2641,14 @@
     const speed = getAnimSpeed();
     let stepIdx = 0;
     const origPos = player.pawns[pawnIdx];
+    activeHopRestore = () => {
+      player.pawns[pawnIdx] = origPos;
+    };
 
     function nextHop() {
-      if (!activeMatch || currentScreen !== 'active-board') {
-        player.pawns[pawnIdx] = origPos;
+      hopTimer = null;
+      if (!activeMatch || activeMatch !== matchRef || currentScreen !== 'active-board') {
+        cancelHopAnimation();
         return;
       }
       const stepPos = path[stepIdx];
@@ -2605,10 +2668,17 @@
       }
       stepIdx++;
       if (stepIdx < path.length) {
-        window.setTimeout(nextHop, Math.round(115 / speed));
+        hopTimer = window.setTimeout(nextHop, Math.round(115 / speed));
       } else {
-        player.pawns[pawnIdx] = origPos; // restore so engine applyMove commits cleanly
-        window.setTimeout(onDone, Math.round(90 / speed));
+        hopTimer = window.setTimeout(() => {
+          hopTimer = null;
+          if (!activeMatch || activeMatch !== matchRef || currentScreen !== 'active-board') {
+            cancelHopAnimation();
+            return;
+          }
+          cancelHopAnimation(); // restore origPos so engine applyMove commits cleanly
+          onDone();
+        }, Math.round(90 / speed));
       }
     }
     nextHop();
@@ -2749,57 +2819,61 @@
     lastResultMatch = JSON.parse(JSON.stringify(match));
     lastRewards = rewards;
 
-    // Update persistent stats locally
+    // Update persistent stats locally (guard against awarding rewards twice for the same match)
     const stats = S.getStats();
+    const alreadyRewarded = !!(match.id && stats.recentMatches.some((m) => m && m.id === match.id));
+    const displayRewards = alreadyRewarded ? { coins: 0, xp: 0 } : rewards;
     const winner = rankings[0];
     const primaryHuman = rankings.find((r) => r.role === 'Human');
     const primaryWon = primaryHuman && primaryHuman.rank === 1;
 
-    stats.totalMatches += 1;
-    if (primaryWon) stats.totalWins += 1;
-    stats.totalCoins += rewards.coins;
+    if (!alreadyRewarded) {
+      stats.totalMatches += 1;
+      if (primaryWon) stats.totalWins += 1;
+      stats.totalCoins += rewards.coins;
 
-    rankings.forEach((r) => {
-      if (r.role !== 'Human') return;
-      stats.totalCaptures += r.captures;
-      const key = r.name.toLowerCase();
-      if (!stats.profiles[key]) {
-        stats.profiles[key] = {
-          name: r.name,
-          avatar: r.avatar || 'crown',
-          color: r.color,
-          matches: 0,
-          wins: 0,
-          captures: 0,
-          xp: 0
-        };
-      }
-      const p = stats.profiles[key];
-      p.matches += 1;
-      if (r.rank === 1) p.wins += 1;
-      p.captures += r.captures;
-      p.color = r.color;
-      p.avatar = r.avatar || p.avatar || 'crown';
-      p.xp += r.rank === 1 ? rewards.xp : Math.max(20, Math.round(rewards.xp * (r.rank === 2 ? 0.55 : 0.35)));
-    });
+      rankings.forEach((r) => {
+        if (r.role !== 'Human') return;
+        stats.totalCaptures += r.captures;
+        const key = r.name.toLowerCase();
+        if (!stats.profiles[key]) {
+          stats.profiles[key] = {
+            name: r.name,
+            avatar: r.avatar || 'crown',
+            color: r.color,
+            matches: 0,
+            wins: 0,
+            captures: 0,
+            xp: 0
+          };
+        }
+        const p = stats.profiles[key];
+        p.matches += 1;
+        if (r.rank === 1) p.wins += 1;
+        p.captures += r.captures;
+        p.color = r.color;
+        p.avatar = r.avatar || p.avatar || 'crown';
+        p.xp += r.rank === 1 ? rewards.xp : Math.max(20, Math.round(rewards.xp * (r.rank === 2 ? 0.55 : 0.35)));
+      });
 
-    const modeBadge = match.mode === 'solo'
-      ? `Solo vs ${match.difficulty} AI (${match.players.length}P)`
-      : match.mode === 'online'
-        ? `${match.modeLabel || 'Online Match'} (${match.players.length}P)`
-        : `Pass & Play (${match.players.length}P)`;
+      const modeBadge = match.mode === 'solo'
+        ? `Solo vs ${match.difficulty} AI (${match.players.length}P)`
+        : match.mode === 'online'
+          ? `${match.modeLabel || 'Online Match'} (${match.players.length}P)`
+          : `Pass & Play (${match.players.length}P)`;
 
-    stats.recentMatches.unshift({
-      id: match.id,
-      date: new Date().toISOString(),
-      modeLabel: modeBadge,
-      winnerName: winner.role === 'Bot' ? `Bot ${winner.name}` : winner.name,
-      turns: match.turnNumber,
-      durationSec: match.elapsedSec || 0,
-      humanRank: primaryHuman ? primaryHuman.rank : 1
-    });
-    if (stats.recentMatches.length > 50) stats.recentMatches.length = 50;
-    S.saveStats(stats);
+      stats.recentMatches.unshift({
+        id: match.id,
+        date: new Date().toISOString(),
+        modeLabel: modeBadge,
+        winnerName: winner.role === 'Bot' ? `Bot ${winner.name}` : winner.name,
+        turns: match.turnNumber,
+        durationSec: match.elapsedSec || 0,
+        humanRank: primaryHuman ? primaryHuman.rank : 1
+      });
+      if (stats.recentMatches.length > 50) stats.recentMatches.length = 50;
+      S.saveStats(stats);
+    }
 
     // Render Results UI
     const winColor = winner.color;
@@ -2810,8 +2884,8 @@
     $('results-winner-title').textContent = `${winner.name} Wins!`;
     $('results-summary').textContent = `All four pawns crossed the finish line in ${match.turnNumber} turns.`;
     $('results-duration').textContent = E.formatDuration(match.elapsedSec);
-    $('results-coins').textContent = `+${rewards.coins}`;
-    $('results-xp').textContent = `+${rewards.xp} XP`;
+    $('results-coins').textContent = `+${displayRewards.coins}`;
+    $('results-xp').textContent = `+${displayRewards.xp} XP`;
 
     const list = $('results-standings-list');
     list.innerHTML = '';
@@ -3363,15 +3437,11 @@
     });
     $('about-close-btn').addEventListener('click', () => { A.play('tap'); $('modal-about').hidden = true; });
     $('modal-about').addEventListener('click', (e) => { if (e.target === $('modal-about')) $('modal-about').hidden = true; });
-    $('about-check-update-btn').addEventListener('click', () => {
-      A.play('tap');
-      haptic('tap');
-      if (window.AndroidBridge && typeof window.AndroidBridge.checkForUpdates === 'function') {
-        window.AndroidBridge.checkForUpdates();
-      } else {
-        showToast('In-app updates are available in the LudoX Android APK.');
-      }
-    });
+    $('about-check-update-btn').addEventListener('click', triggerUpdateCheck);
+    const settingsCheckUpdateBtn = $('settings-check-update-btn');
+    if (settingsCheckUpdateBtn) {
+      settingsCheckUpdateBtn.addEventListener('click', triggerUpdateCheck);
+    }
 
     // Lobby
     $('lobby-back-btn').addEventListener('click', () => { A.play('tap'); haptic('tap'); showScreen('home-menu'); });
@@ -3473,7 +3543,7 @@
     // Active Board
     $('board-back-btn').addEventListener('click', () => {
       A.play('tap'); haptic('tap');
-      $('modal-leave').hidden = false;
+      openLeaveModal();
     });
     $('leave-confirm-btn').addEventListener('click', () => {
       A.play('tap');
@@ -3481,19 +3551,17 @@
         leaveOnlineRoomFlow();
         return;
       }
+      cancelHopAnimation();
       if (activeMatch) S.saveActiveMatch(activeMatch);
       showScreen('home-lobby');
     });
     $('leave-home-btn').addEventListener('click', () => {
       A.play('tap');
       if (isOnlineGame) {
-        stopOnlineTimer();
-        isOnlineGame = false;
-        onlineRoom = null;
-        M.leaveRoom();
-        showScreen('home-menu');
+        leaveOnlineRoomFlow('home-menu');
         return;
       }
+      cancelHopAnimation();
       if (activeMatch) S.saveActiveMatch(activeMatch);
       showScreen('home-menu');
     });
@@ -3787,7 +3855,7 @@
           closeReactionTray();
           return 'handled';
         }
-        $('modal-leave').hidden = false;
+        openLeaveModal();
         return 'handled';
       }
       if (currentScreen === 'login') {
@@ -3841,6 +3909,7 @@
         if (activeMatch && activeMatch.status === 'ACTIVE') {
           renderDieFace(activeMatch.dice, false);
           refreshBoardHeaderAndTray();
+          renderBoardPawns(currentLegalMoves);
           maybeTriggerBot();
         }
       }

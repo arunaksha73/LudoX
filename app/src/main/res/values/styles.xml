@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="UpdateDialogAnimation">
+        <item name="android:windowEnterAnimation">@anim/update_dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/update_dialog_exit</item>
+    </style>
+</resources>

@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">LudoX</string>
     <string name="update_eyebrow">NEW RELEASE</string>
+    <string name="update_eyebrow_required">REQUIRED UPDATE</string>
     <string name="update_title">Update Available</string>
     <string name="update_subtitle">A newer version of LudoX is ready to install.</string>
     <string name="update_installed_label">INSTALLED</string>
@@ -10,7 +11,8 @@
     <string name="update_whats_new">WHAT\'S NEW</string>
     <string name="update_default_notes">Bug fixes, performance improvements, and gameplay polish.</string>
     <string name="update_security_note">Signed APK from github.com/arunaksha73/LudoX</string>
-    <string name="update_now_btn">Update Now</string>
+    <string name="update_dont_remind">Don\'t remind me for this version</string>
+    <string name="update_now_btn">Download Update</string>
     <string name="update_later_btn">Later</string>
     <string name="update_cancel_btn">Cancel</string>
     <string name="update_downloading_btn">Downloading&#8230;</string>
@@ -24,6 +26,12 @@
     <string name="update_checking_toast">Checking for updates&#8230;</string>
     <string name="update_up_to_date_toast">You\'re on the latest version (%1$s).</string>
     <string name="update_check_failed_toast">Could not check for updates. Check your connection.</string>
+    <string name="update_rate_limited_toast">GitHub rate limit reached. Please try again later.</string>
     <string name="update_allow_sources_hint">Enable &quot;Install unknown apps&quot; for LudoX, then return to install.</string>
     <string name="update_installer_error">Could not open the Android package installer.</string>
+    <string name="update_channel_name">App Updates</string>
+    <string name="update_channel_desc">Notifies you when a new version of LudoX is ready to download.</string>
+    <string name="update_notif_title">LudoX Update Available!</string>
+    <string name="update_notif_text">Version %1$s is ready. Update now to enjoy the latest improvements.</string>
+    <string name="update_notif_action_download">Download Update</string>
 </resources>

@@ -180,6 +180,68 @@ final class UpdateVersionHelper {
         return "v" + clean;
     }
 
+    static String formatPlainVersion(String version) {
+        if (version == null) return "";
+        String clean = version.trim();
+        if (clean.isEmpty()) return "";
+        if (clean.startsWith("v") || clean.startsWith("V")) {
+            return clean.substring(1).trim();
+        }
+        return clean;
+    }
+
+    static boolean isSameVersion(String a, String b) {
+        if (a == null || b == null) return false;
+        String cleanA = a.trim();
+        String cleanB = b.trim();
+        if (cleanA.isEmpty() || cleanB.isEmpty()) return false;
+        Integer cmp = compareVersions(cleanA, cleanB);
+        if (cmp != null) {
+            return cmp == 0;
+        }
+        return cleanA.equalsIgnoreCase(cleanB);
+    }
+
+    static boolean shouldPostNotification(
+        String remoteTag,
+        String notifiedTag,
+        String skippedTag,
+        boolean isManual,
+        boolean forceUpdate,
+        boolean notificationsAllowed
+    ) {
+        if (isManual || !notificationsAllowed) return false;
+        if (remoteTag == null || remoteTag.trim().isEmpty()) return false;
+        if (isSameVersion(notifiedTag, remoteTag)) return false;
+        return forceUpdate || !isSameVersion(skippedTag, remoteTag);
+    }
+
+    static boolean shouldShowAutoPrompt(
+        String remoteTag,
+        String dismissedTag,
+        long dismissedAtMs,
+        String skippedTag,
+        long nowMs,
+        long cooldownMs,
+        boolean forceUpdate,
+        boolean sessionDismissedOrShown
+    ) {
+        if (remoteTag == null || remoteTag.trim().isEmpty()) return false;
+        if (sessionDismissedOrShown) return false;
+        if (forceUpdate) return true;
+        if (isSameVersion(skippedTag, remoteTag)) return false;
+        if (isSameVersion(dismissedTag, remoteTag)) {
+            return !(dismissedAtMs > 0L && nowMs >= dismissedAtMs && (nowMs - dismissedAtMs) < cooldownMs);
+        }
+        return true;
+    }
+
+    static boolean shouldRunPeriodicCheck(long lastCheckedAtMs, long nowMs, long intervalMs) {
+        if (lastCheckedAtMs <= 0L) return true;
+        if (nowMs < lastCheckedAtMs) return true;
+        return (nowMs - lastCheckedAtMs) >= intervalMs;
+    }
+
     /**
      * Accepts only HTTPS URLs hosted on GitHub domains (github.com or *.githubusercontent.com).
      */

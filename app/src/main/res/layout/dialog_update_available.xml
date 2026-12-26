@@ -258,17 +258,29 @@
         android:id="@+id/update_security_note"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="8dp"
         android:gravity="center"
         android:text="@string/update_security_note"
         android:textSize="11sp" />
+
+    <!-- Optional suppression for this specific release version -->
+    <CheckBox
+        android:id="@+id/update_dont_remind_checkbox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:minHeight="36dp"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
+        android:text="@string/update_dont_remind"
+        android:textSize="12sp" />
 
     <!-- Primary action -->
     <TextView
         android:id="@+id/update_btn_download"
         android:layout_width="match_parent"
         android:layout_height="48dp"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="8dp"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center"
@@ -281,7 +293,7 @@
     <TextView
         android:id="@+id/update_btn_later"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
+        android:layout_height="42dp"
         android:layout_marginTop="8dp"
         android:clickable="true"
         android:focusable="true"

@@ -45,15 +45,16 @@ public class SocketMultiplayerManager {
     private final List<PendingEmit> pendingEmits = new ArrayList<>();
 
     private Socket socket;
-    private boolean isConnected = false;
-    private boolean isAuthenticated = false;
-    private boolean isConnecting = false;
-    private boolean isNetworkAvailable = true;
-    private String lastConnState = "idle"; // idle | connecting | connected | error | no-net
-    private String lastConnError = "";
-    private String latestName = "Player";
-    private String latestAvatar = "crown";
-    private String pendingInviteCode = null;
+    private volatile boolean isConnected = false;
+    private volatile boolean isAuthenticated = false;
+    private volatile boolean isConnecting = false;
+    private volatile boolean isNetworkAvailable = true;
+    private volatile boolean destroyed = false;
+    private volatile String lastConnState = "idle"; // idle | connecting | connected | error | no-net
+    private volatile String lastConnError = "";
+    private volatile String latestName = "Player";
+    private volatile String latestAvatar = "crown";
+    private volatile String pendingInviteCode = null;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
 
@@ -160,26 +161,36 @@ public class SocketMultiplayerManager {
             networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(@NonNull Network network) {
+                    if (destroyed) return;
                     isNetworkAvailable = true;
                     dispatchEvent("network", "{\"online\":true}");
-                    if (socket != null && !socket.connected()) {
+                    Socket current;
+                    synchronized (SocketMultiplayerManager.this) {
+                        if (destroyed) return;
+                        current = socket;
+                    }
+                    if (current != null && !current.connected()) {
                         connect(latestName, latestAvatar, true);
                     }
                 }
 
                 @Override
                 public void onLost(@NonNull Network network) {
+                    if (destroyed) return;
                     // Re-check active network so Wi-Fi <-> mobile handoffs do not falsely show No Net
                     refreshNetworkFlag();
                     if (!isNetworkAvailable) {
-                        isConnected = false;
-                        isAuthenticated = false;
-                        isConnecting = false;
-                        lastConnState = "no-net";
-                        lastConnError = "No internet connection.";
-                        mainHandler.removeCallbacks(wakeUpHintTask);
-                        mainHandler.removeCallbacks(connectTimeoutTask);
-                        failPendingEmits("No internet connection.");
+                        synchronized (SocketMultiplayerManager.this) {
+                            if (destroyed) return;
+                            isConnected = false;
+                            isAuthenticated = false;
+                            isConnecting = false;
+                            lastConnState = "no-net";
+                            lastConnError = "No internet connection.";
+                            mainHandler.removeCallbacks(wakeUpHintTask);
+                            mainHandler.removeCallbacks(connectTimeoutTask);
+                            failPendingEmits("No internet connection.");
+                        }
                         dispatchEvent("network", "{\"online\":false}");
                         dispatchConnection(false);
                     }
@@ -210,6 +221,7 @@ public class SocketMultiplayerManager {
     }
 
     public synchronized void connect(String playerName, String avatar, boolean forceRetry) {
+        if (destroyed) return;
         if (playerName != null && !playerName.trim().isEmpty()) {
             latestName = playerName.trim();
         }
@@ -341,7 +353,12 @@ public class SocketMultiplayerManager {
     }
 
     private void authenticateSession(String name, String avatar) {
-        if (socket == null || !socket.connected()) return;
+        Socket current;
+        synchronized (this) {
+            if (destroyed) return;
+            current = socket;
+        }
+        if (current == null || !current.connected()) return;
         try {
             JSONObject payload = new JSONObject();
             String savedId = prefs.getString(KEY_PLAYER_ID, "");
@@ -353,7 +370,7 @@ public class SocketMultiplayerManager {
             payload.put("name", name != null && !name.trim().isEmpty() ? name.trim() : "Player");
             payload.put("avatar", avatar != null && !avatar.trim().isEmpty() ? avatar.trim() : "crown");
 
-            socket.emit("session:auth", payload, (Ack) ackArgs -> {
+            current.emit("session:auth", payload, (Ack) ackArgs -> {
                 JSONObject res = firstJson(ackArgs);
                 if (res != null && res.optBoolean("ok", false)) {
                     String pid = res.optString("playerId", "");
@@ -473,11 +490,15 @@ public class SocketMultiplayerManager {
 
     public void leaveRoom() {
         prefs.edit().remove(KEY_ACTIVE_ROOM).apply();
-        if (socket == null || !socket.connected()) {
+        Socket current;
+        synchronized (this) {
+            current = destroyed ? null : socket;
+        }
+        if (current == null || !current.connected()) {
             dispatchAction("leave", true, "{\"ok\":true}");
             return;
         }
-        socket.emit("room:leave", new JSONObject(), (Ack) ackArgs -> {
+        current.emit("room:leave", new JSONObject(), (Ack) ackArgs -> {
             JSONObject res = firstJson(ackArgs);
             dispatchAction("leave", res == null || res.optBoolean("ok", true), res != null ? res.toString() : "{\"ok\":true}");
         });
@@ -528,27 +549,36 @@ public class SocketMultiplayerManager {
     }
 
     public void cancelMatchmaking() {
-        if (socket == null || !socket.connected()) {
+        Socket current;
+        synchronized (this) {
+            current = destroyed ? null : socket;
+        }
+        if (current == null || !current.connected()) {
             dispatchAction("mm_cancel", true, "{\"ok\":true}");
             return;
         }
-        socket.emit("matchmaking:cancel", new JSONObject(), (Ack) ackArgs ->
+        current.emit("matchmaking:cancel", new JSONObject(), (Ack) ackArgs ->
             dispatchAction("mm_cancel", true, "{\"ok\":true}")
         );
     }
 
     public void onResume() {
+        if (destroyed) return;
         refreshNetworkFlag();
-        if (socket != null && isNetworkAvailable && !socket.connected()) {
+        Socket current;
+        synchronized (this) {
+            if (destroyed) return;
+            current = socket;
+        }
+        if (current != null && isNetworkAvailable && !current.connected()) {
             connect(latestName, latestAvatar, false);
         }
     }
 
-    public void destroy() {
+    public synchronized void destroy() {
+        destroyed = true;
         mainHandler.removeCallbacksAndMessages(null);
-        synchronized (this) {
-            pendingEmits.clear();
-        }
+        pendingEmits.clear();
         if (connectivityManager != null && networkCallback != null) {
             try {
                 connectivityManager.unregisterNetworkCallback(networkCallback);
@@ -644,13 +674,17 @@ public class SocketMultiplayerManager {
     }
 
     private void sendEmitNow(PendingEmit item) {
-        if (socket == null || !socket.connected()) {
+        Socket current;
+        synchronized (this) {
+            current = destroyed ? null : socket;
+        }
+        if (current == null || !current.connected()) {
             dispatchAction(item.actionKey, false, errorJson("Not connected to LudoX server."));
             return;
         }
         try {
             JSONObject payload = item.supplier.build();
-            socket.emit(item.event, payload, (Ack) ackArgs -> {
+            current.emit(item.event, payload, (Ack) ackArgs -> {
                 JSONObject res = firstJson(ackArgs);
                 boolean ok = res != null && res.optBoolean("ok", false);
                 if (res != null && item.hook != null) item.hook.onResult(res);
@@ -727,8 +761,9 @@ public class SocketMultiplayerManager {
     }
 
     private void dispatchJs(String script) {
+        if (destroyed) return;
         activity.runOnUiThread(() -> {
-            if (webView != null) {
+            if (!destroyed && !activity.isFinishing() && !activity.isDestroyed() && webView != null) {
                 webView.evaluateJavascript(script, null);
             }
         });

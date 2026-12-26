@@ -740,6 +740,19 @@
           </div>
         </section>
 
+        <section class="card" aria-label="App Updates">
+          <div class="flex items-center justify-between gap-sm">
+            <div class="min-w-0">
+              <div class="font-title text-title-md">App Updates</div>
+              <div id="settings-version-text" class="text-label-sm text-muted">Check GitHub Releases for the latest version</div>
+            </div>
+          </div>
+          <button id="settings-check-update-btn" type="button" class="btn-secondary pressable">
+            <span data-icon="replay" class="icon" style="width:18px;height:18px;"></span>
+            <span>Check for Updates</span>
+          </button>
+        </section>
+
         <section class="card share-ludox-card" aria-label="Share LudoX">
           <div class="share-ludox-header">
             <div class="share-ludox-logo" aria-hidden="true">
@@ -916,7 +929,7 @@
     <div id="modal-leave" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="leave-title">
       <div class="modal-card">
         <h2 id="leave-title" class="font-headline text-title-lg" style="margin:0;">Pause Match?</h2>
-        <p class="text-body-md text-muted" style="margin:0;">
+        <p id="leave-desc" class="text-body-md text-muted" style="margin:0;">
           Your current turn and pawn positions are saved automatically on this device so you can continue anytime.
         </p>
         <button id="leave-confirm-btn" type="button" class="btn-primary pressable">Save &amp; Return to Lobby</button>

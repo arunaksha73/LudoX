@@ -57,6 +57,10 @@ function safeAck(ack: unknown, payload: Record<string, unknown>): void {
   }
 }
 
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
 export function createLudoServer(options?: {
   configOverrides?: Partial<ServerConfig>;
   rng?: DiceRng;
@@ -135,6 +139,15 @@ export function createLudoServer(options?: {
     return true;
   }
 
+  function clearActiveRoomForPlayers(room: RoomRecord): void {
+    for (const p of room.players.values()) {
+      const s = store.sessions.get(p.playerId);
+      if (s && s.activeRoomCode === room.roomCode) {
+        s.activeRoomCode = null;
+      }
+    }
+  }
+
   function handlePlayerLeaveRoom(session: SessionRecord, room: RoomRecord, socket?: Socket): void {
     const player = room.players.get(session.playerId);
     if (!player) return;
@@ -181,6 +194,7 @@ export function createLudoServer(options?: {
         room.game.winnerId = winner.playerId;
         room.game.winnerColor = winner.color;
         room.status = 'finished';
+        clearActiveRoomForPlayers(room);
         io.to(room.roomCode).emit('game:finished', {
           roomCode: room.roomCode,
           winnerId: winner.playerId,
@@ -264,6 +278,7 @@ export function createLudoServer(options?: {
             room.game.winnerColor = winner.color;
             room.status = 'finished';
             room.updatedAt = now;
+            clearActiveRoomForPlayers(room);
             io.to(code).emit('game:finished', {
               roomCode: code,
               winnerId: winner.playerId,
@@ -295,8 +310,18 @@ export function createLudoServer(options?: {
         : socket.handshake.address || 'unknown';
     (socket.data as SocketData).ip = ip;
 
+    const onSafe = (event: string, handler: (payload: unknown, ack: unknown) => void): void => {
+      socket.on(event, (payload: unknown, ack: unknown) => {
+        try {
+          handler(payload, ack);
+        } catch {
+          safeAck(ack, { ok: false, error: 'Unable to process request.' });
+        }
+      });
+    };
+
     // 1. Authenticate / Restore Persistent Player Session
-    socket.on('session:auth', (payload: unknown, ack: unknown) => {
+    onSafe('session:auth', (payload: unknown, ack: unknown) => {
       if (!requireRateLimit(socket, 'auth', 20, 60_000, ack)) return;
       const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
       const { session, reconnectToken, restored } = store.createOrVerifySession(
@@ -309,19 +334,27 @@ export function createLudoServer(options?: {
 
       const activeRoom =
         session.activeRoomCode ? store.rooms.get(session.activeRoomCode) ?? null : null;
+      const activeRoomPlayer = activeRoom ? activeRoom.players.get(session.playerId) : null;
+      const resumableRoomCode =
+        activeRoom && activeRoom.status !== 'finished' && activeRoomPlayer && !activeRoomPlayer.departed
+          ? activeRoom.roomCode
+          : null;
+      if (!resumableRoomCode && session.activeRoomCode) {
+        session.activeRoomCode = null;
+      }
 
       safeAck(ack, {
         ok: true,
         playerId: session.playerId,
         reconnectToken,
         restored,
-        activeRoomCode: activeRoom ? activeRoom.roomCode : null,
+        activeRoomCode: resumableRoomCode,
         serverTime: Date.now(),
       });
     });
 
     // 2. Create Private Room (6-digit numeric code)
-    socket.on('room:create', (payload: unknown, ack: unknown) => {
+    onSafe('room:create', (payload: unknown, ack: unknown) => {
       if (!requireRateLimit(socket, 'create', 10, 60_000, ack)) return;
       const session = getSession(socket);
       if (!session) {
@@ -329,8 +362,8 @@ export function createLudoServer(options?: {
         return;
       }
       const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
-      if (p.name) session.name = sanitizeName(p.name);
-      if (p.avatar) session.avatar = sanitizeAvatar(p.avatar);
+      if (typeof p.name === 'string' && p.name.trim()) session.name = sanitizeName(p.name);
+      if (typeof p.avatar === 'string') session.avatar = sanitizeAvatar(p.avatar);
 
       // Leave any existing waiting room cleanly
       if (session.activeRoomCode) {
@@ -355,7 +388,7 @@ export function createLudoServer(options?: {
     });
 
     // 3. Join Private Room (by 6-digit code or deep link)
-    socket.on('room:join', (payload: unknown, ack: unknown) => {
+    onSafe('room:join', (payload: unknown, ack: unknown) => {
       if (!requireRateLimit(socket, 'join', 25, 60_000, ack)) return;
       const session = getSession(socket);
       if (!session) {
@@ -363,7 +396,7 @@ export function createLudoServer(options?: {
         return;
       }
       const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
-      const code = String(p.roomCode ?? '').trim();
+      const code = asString(p.roomCode).trim();
       if (!isValidRoomCode(code)) {
         safeAck(ack, { ok: false, error: 'Enter a valid 6-digit room code.' });
         return;
@@ -380,13 +413,23 @@ export function createLudoServer(options?: {
         return;
       }
 
-      if (p.name) session.name = sanitizeName(p.name);
-      if (p.avatar) session.avatar = sanitizeAvatar(p.avatar);
+      if (typeof p.name === 'string' && p.name.trim()) session.name = sanitizeName(p.name);
+      if (typeof p.avatar === 'string') session.avatar = sanitizeAvatar(p.avatar);
       matchmaker.removePlayer(session.playerId);
 
-      // Rejoin cleanly if already seated
+      // Rejoin cleanly if already seated and still eligible (disconnected during active/waiting room)
       const existingPlayer = room.players.get(session.playerId);
       if (existingPlayer) {
+        if (room.status === 'finished') {
+          if (session.activeRoomCode === room.roomCode) session.activeRoomCode = null;
+          safeAck(ack, { ok: false, error: 'This match has already finished.' });
+          return;
+        }
+        if (existingPlayer.departed) {
+          if (session.activeRoomCode === room.roomCode) session.activeRoomCode = null;
+          safeAck(ack, { ok: false, error: 'You already left this match.' });
+          return;
+        }
         existingPlayer.connected = true;
         existingPlayer.departed = false;
         existingPlayer.socketId = socket.id;
@@ -452,12 +495,12 @@ export function createLudoServer(options?: {
     });
 
     // 4. Secure Reconnection using persistent playerId + reconnectToken
-    socket.on('room:reconnect', (payload: unknown, ack: unknown) => {
+    onSafe('room:reconnect', (payload: unknown, ack: unknown) => {
       if (!requireRateLimit(socket, 'reconnect', 20, 60_000, ack)) return;
       const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
-      const playerId = String(p.playerId ?? '');
-      const reconnectToken = String(p.reconnectToken ?? '');
-      const code = String(p.roomCode ?? '').trim();
+      const playerId = asString(p.playerId);
+      const reconnectToken = asString(p.reconnectToken);
+      const code = asString(p.roomCode).trim();
 
       const session = store.verifyToken(playerId, reconnectToken);
       if (!session) {
@@ -478,6 +521,16 @@ export function createLudoServer(options?: {
       if (!roomPlayer) {
         session.activeRoomCode = null;
         safeAck(ack, { ok: false, error: 'You are not seated in this room.' });
+        return;
+      }
+      if (room.status === 'finished') {
+        session.activeRoomCode = null;
+        safeAck(ack, { ok: false, error: 'This match has already finished.' });
+        return;
+      }
+      if (roomPlayer.departed) {
+        session.activeRoomCode = null;
+        safeAck(ack, { ok: false, error: 'You already left this match.' });
         return;
       }
 
@@ -504,7 +557,7 @@ export function createLudoServer(options?: {
     });
 
     // 5. Ready / Not Ready toggle in Waiting Lobby
-    socket.on('room:ready', (payload: unknown, ack: unknown) => {
+    onSafe('room:ready', (payload: unknown, ack: unknown) => {
       if (!requireRateLimit(socket, 'ready', 30, 30_000, ack)) return;
       const session = getSession(socket);
       if (!session || !session.activeRoomCode) {
@@ -531,7 +584,7 @@ export function createLudoServer(options?: {
     });
 
     // 6. Leave Room
-    socket.on('room:leave', (_payload: unknown, ack: unknown) => {
+    onSafe('room:leave', (_payload: unknown, ack: unknown) => {
       const session = getSession(socket);
       if (!session || !session.activeRoomCode) {
         safeAck(ack, { ok: true });
@@ -547,7 +600,7 @@ export function createLudoServer(options?: {
     });
 
     // 7. Host Start Game
-    socket.on('room:start', (_payload: unknown, ack: unknown) => {
+    onSafe('room:start', (_payload: unknown, ack: unknown) => {
       if (!requireRateLimit(socket, 'start', 10, 30_000, ack)) return;
       const session = getSession(socket);
       if (!session || !session.activeRoomCode) {
@@ -589,7 +642,7 @@ export function createLudoServer(options?: {
     });
 
     // 8. Authoritative Server Dice Roll (client CANNOT submit dice value)
-    socket.on('game:roll', (payload: unknown, ack: unknown) => {
+    onSafe('game:roll', (payload: unknown, ack: unknown) => {
       if (!requireRateLimit(socket, 'roll', 30, 15_000, ack)) return;
       const session = getSession(socket);
       if (!session || !session.activeRoomCode) {
@@ -644,7 +697,7 @@ export function createLudoServer(options?: {
     });
 
     // 9. Authoritative Server Move Validation
-    socket.on('game:move', (payload: unknown, ack: unknown) => {
+    onSafe('game:move', (payload: unknown, ack: unknown) => {
       if (!requireRateLimit(socket, 'move', 30, 15_000, ack)) return;
       const session = getSession(socket);
       if (!session || !session.activeRoomCode) {
@@ -671,8 +724,8 @@ export function createLudoServer(options?: {
         return;
       }
 
-      const pawnIdx = Number(p.pawnIdx);
-      if (!Number.isInteger(pawnIdx) || pawnIdx < 0 || pawnIdx > 3) {
+      const pawnIdx = p.pawnIdx;
+      if (typeof pawnIdx !== 'number' || !Number.isInteger(pawnIdx) || pawnIdx < 0 || pawnIdx > 3) {
         safeAck(ack, { ok: false, error: 'Invalid pawn index.' });
         return;
       }
@@ -690,6 +743,7 @@ export function createLudoServer(options?: {
       room.expiresAt = now + config.roomTtlMs;
       if (outcome.won) {
         room.status = 'finished';
+        clearActiveRoomForPlayers(room);
       } else {
         room.turnStartedAt = now;
         room.turnDeadline = now + config.turnTimeoutMs;
@@ -727,7 +781,7 @@ export function createLudoServer(options?: {
     });
 
     // 9b. Ephemeral Quick Emoji Reactions (online matches only; never alters game state or timers)
-    socket.on('room:reaction', (payload: unknown, ack: unknown) => {
+    onSafe('room:reaction', (payload: unknown, ack: unknown) => {
       const session = getSession(socket);
       if (!session || !session.activeRoomCode) {
         safeAck(ack, { ok: false, error: 'Not in an active match.' });
@@ -762,7 +816,7 @@ export function createLudoServer(options?: {
     });
 
     // 10. Real-Player Quick Matchmaking (ZERO bots)
-    socket.on('matchmaking:join', (payload: unknown, ack: unknown) => {
+    onSafe('matchmaking:join', (payload: unknown, ack: unknown) => {
       if (!requireRateLimit(socket, 'mm', 15, 60_000, ack)) return;
       const session = getSession(socket);
       if (!session) {
@@ -770,8 +824,8 @@ export function createLudoServer(options?: {
         return;
       }
       const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
-      if (p.name) session.name = sanitizeName(p.name);
-      if (p.avatar) session.avatar = sanitizeAvatar(p.avatar);
+      if (typeof p.name === 'string' && p.name.trim()) session.name = sanitizeName(p.name);
+      if (typeof p.avatar === 'string') session.avatar = sanitizeAvatar(p.avatar);
       const tRaw = Number(p.targetPlayers);
       const targetPlayers: 2 | 3 | 4 = tRaw === 3 || tRaw === 4 ? tRaw : 2;
 
@@ -846,7 +900,7 @@ export function createLudoServer(options?: {
       safeAck(ack, { ok: true, status: 'matched', room: view });
     });
 
-    socket.on('matchmaking:cancel', (_payload: unknown, ack: unknown) => {
+    onSafe('matchmaking:cancel', (_payload: unknown, ack: unknown) => {
       const session = getSession(socket);
       if (session) {
         const affected = matchmaker.removePlayer(session.playerId);

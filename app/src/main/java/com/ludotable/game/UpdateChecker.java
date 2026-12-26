@@ -26,6 +26,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.CheckBox;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -81,7 +82,11 @@ public final class UpdateChecker {
     private static final String PREFS_NAME = "ludo_table_prefs";
     private static final String PREF_DISMISSED_TAG = "update_dismissed_tag";
     private static final String PREF_DISMISSED_AT = "update_dismissed_at";
+    private static final String PREF_SKIPPED_TAG = "update_skipped_tag";
+    private static final String PREF_LAST_CHECKED_AT = "update_last_checked_at";
+    private static final String PREF_CACHED_RELEASE_JSON = "update_cached_release_json";
     private static final long LATER_COOLDOWN_MS = 24L * 60L * 60L * 1000L;
+    private static final long PERIODIC_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L;
 
     private static final String UPDATE_DIR_NAME = "updates";
     private static final String UPDATE_FILE_NAME = "LudoX-update.apk";
@@ -102,8 +107,20 @@ public final class UpdateChecker {
     private static volatile boolean sessionPromptCompleted = false;
     private static volatile boolean awaitingInstallPermission = false;
     private static volatile File pendingInstallFile = null;
+    private static volatile ReleaseInfo pendingPermissionRelease = null;
+    private static volatile PendingNotificationAction pendingNotificationAction = null;
     private static WeakReference<Dialog> activeDialogRef = new WeakReference<>(null);
     private static WeakReference<DialogUi> activeDialogUiRef = new WeakReference<>(null);
+
+    private static final class PendingNotificationAction {
+        @Nullable final String expectedTag;
+        final boolean autoStartDownload;
+
+        PendingNotificationAction(@Nullable String expectedTag, boolean autoStartDownload) {
+            this.expectedTag = expectedTag;
+            this.autoStartDownload = autoStartDownload;
+        }
+    }
 
     static final class ReleaseInfo {
         final String tagName;
@@ -158,6 +175,7 @@ public final class UpdateChecker {
         final TextView progressPct;
         final TextView progressBytes;
         final TextView errorBox;
+        final CheckBox dontRemindCheckBox;
         final TextView primaryBtn;
         final TextView secondaryBtn;
         DialogPhase phase = DialogPhase.PROMPT;
@@ -173,6 +191,7 @@ public final class UpdateChecker {
             TextView progressPct,
             TextView progressBytes,
             TextView errorBox,
+            CheckBox dontRemindCheckBox,
             TextView primaryBtn,
             TextView secondaryBtn
         ) {
@@ -185,6 +204,7 @@ public final class UpdateChecker {
             this.progressPct = progressPct;
             this.progressBytes = progressBytes;
             this.errorBox = errorBox;
+            this.dontRemindCheckBox = dontRemindCheckBox;
             this.primaryBtn = primaryBtn;
             this.secondaryBtn = secondaryBtn;
         }
@@ -193,42 +213,113 @@ public final class UpdateChecker {
     private UpdateChecker() {}
 
     /**
-     * Automatic launch check. Silent when offline/up-to-date/error and respects "Later" cooldown.
+     * Automatic launch check. Silent when offline/up-to-date/error and respects "Later" & "Don't remind".
      */
     public static void checkForUpdate(@NonNull AppCompatActivity activity) {
         if (sessionPromptCompleted) return;
-        runUpdateCheck(activity, false);
+        runUpdateCheck(activity, false, false, false);
     }
 
     /**
-     * Manual user-triggered check (from About modal). Ignores "Later" cooldown and reports status.
+     * Periodic check triggered on resume only after PERIODIC_CHECK_INTERVAL_MS has elapsed.
+     */
+    public static void checkForUpdateIfDue(@NonNull AppCompatActivity activity) {
+        if (sessionPromptCompleted) return;
+        long lastCheckedAt = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(PREF_LAST_CHECKED_AT, 0L);
+        if (!UpdateVersionHelper.shouldRunPeriodicCheck(
+            lastCheckedAt, System.currentTimeMillis(), PERIODIC_CHECK_INTERVAL_MS
+        )) {
+            return;
+        }
+        runUpdateCheck(activity, false, false, false);
+    }
+
+    /**
+     * Manual user-triggered check (from Settings or About). Ignores suppression and reports status.
      */
     public static void checkForUpdateManual(@NonNull AppCompatActivity activity) {
         activity.runOnUiThread(() ->
             Toast.makeText(activity, R.string.update_checking_toast, Toast.LENGTH_SHORT).show()
         );
-        runUpdateCheck(activity, true);
+        runUpdateCheck(activity, true, false, false);
     }
 
     /**
-     * Called from MainActivity.onResume() so returning from "Install unknown apps" settings
-     * automatically resumes launching the verified system package installer.
+     * Queues a notification tap or "Download Update" action to open cleanly once Activity resumes.
+     */
+    public static void queueNotificationAction(@Nullable String expectedTag, boolean autoStartDownload) {
+        pendingNotificationAction = new PendingNotificationAction(expectedTag, autoStartDownload);
+    }
+
+    /**
+     * Handles a pending notification tap/action using cached release data when available,
+     * falling back to a live GitHub check otherwise.
+     */
+    public static void consumePendingNotificationAction(@NonNull AppCompatActivity activity) {
+        PendingNotificationAction action = pendingNotificationAction;
+        if (action == null) return;
+        pendingNotificationAction = null;
+
+        UpdateNotificationManager.cancelUpdateNotification(activity);
+        String currentVersion = BuildConfig.VERSION_NAME;
+        long currentVersionCode = BuildConfig.VERSION_CODE;
+
+        String cachedJson = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(PREF_CACHED_RELEASE_JSON, "");
+        if (!cachedJson.isEmpty()) {
+            ReleaseInfo cached = parseReleaseJson(cachedJson, currentVersion, currentVersionCode);
+            boolean tagMatches = action.expectedTag == null
+                || action.expectedTag.trim().isEmpty()
+                || (cached != null && UpdateVersionHelper.isSameVersion(cached.tagName, action.expectedTag));
+            if (cached != null && tagMatches) {
+                showUpdateDialogIfSafe(
+                    activity, cached, currentVersion, currentVersionCode, true, action.autoStartDownload
+                );
+                return;
+            }
+        }
+        runUpdateCheck(activity, false, true, action.autoStartDownload);
+    }
+
+    /**
+     * Called by MainActivity after Android 13+ POST_NOTIFICATIONS runtime permission resolves.
+     */
+    public static void onNotificationPermissionResult(@NonNull AppCompatActivity activity, boolean granted) {
+        ReleaseInfo pending = pendingPermissionRelease;
+        pendingPermissionRelease = null;
+        if (!granted || pending == null) return;
+        String skippedTag = getSkippedTag(activity);
+        UpdateNotificationManager.showUpdateNotification(
+            activity, pending.tagName, skippedTag, false, pending.forceUpdate
+        );
+    }
+
+    /**
+     * Called from MainActivity.onResume() to resume install after returning from unknown-apps settings,
+     * process any notification tap/action, and run a periodic update check when due.
      */
     public static void onResume(@NonNull AppCompatActivity activity) {
-        if (!awaitingInstallPermission) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-            && !activity.getPackageManager().canRequestPackageInstalls()) {
+        if (awaitingInstallPermission) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                || activity.getPackageManager().canRequestPackageInstalls()) {
+                File apk = pendingInstallFile;
+                awaitingInstallPermission = false;
+                if (apk != null && apk.isFile()) {
+                    DialogUi ui = activeDialogUiRef.get();
+                    if (ui != null && ui.dialog.isShowing()) {
+                        setDialogPhase(ui, DialogPhase.READY_TO_INSTALL, null);
+                    }
+                    launchSystemInstaller(activity, apk);
+                }
+            }
             return;
         }
-        File apk = pendingInstallFile;
-        awaitingInstallPermission = false;
-        if (apk != null && apk.isFile()) {
-            DialogUi ui = activeDialogUiRef.get();
-            if (ui != null && ui.dialog.isShowing()) {
-                setDialogPhase(ui, DialogPhase.READY_TO_INSTALL, null);
-            }
-            launchSystemInstaller(activity, apk);
+        if (pendingNotificationAction != null) {
+            consumePendingNotificationAction(activity);
+            return;
         }
+        checkForUpdateIfDue(activity);
     }
 
     /**
@@ -248,13 +339,19 @@ public final class UpdateChecker {
         }
     }
 
-    private static void runUpdateCheck(@NonNull AppCompatActivity activity, boolean isManual) {
+    private static void runUpdateCheck(
+        @NonNull AppCompatActivity activity,
+        boolean isManual,
+        boolean fromNotification,
+        boolean autoStartDownload
+    ) {
         final String currentVersion = BuildConfig.VERSION_NAME;
         final long currentVersionCode = BuildConfig.VERSION_CODE;
         if (!checkInFlight.compareAndSet(false, true)) {
             return;
         }
 
+        final Context appContext = activity.getApplicationContext();
         final WeakReference<AppCompatActivity> activityRef = new WeakReference<>(activity);
 
         Thread thread = new Thread(() -> {
@@ -262,7 +359,9 @@ public final class UpdateChecker {
             try {
                 URL url = new URL(API_URL);
                 if (!"https".equalsIgnoreCase(url.getProtocol())) {
-                    if (isManual) notifyManualToast(activityRef, R.string.update_check_failed_toast, null);
+                    if (isManual || fromNotification) {
+                        notifyManualToast(activityRef, R.string.update_check_failed_toast, null);
+                    }
                     return;
                 }
                 conn = (HttpURLConnection) url.openConnection();
@@ -275,20 +374,34 @@ public final class UpdateChecker {
                 conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
                 conn.setRequestProperty("User-Agent", USER_AGENT);
 
-                if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                    if (isManual) notifyManualToast(activityRef, R.string.update_check_failed_toast, null);
+                int status = conn.getResponseCode();
+                recordLastCheckedAt(appContext);
+
+                if (status == 403 || status == 429) {
+                    if (isManual || fromNotification) {
+                        notifyManualToast(activityRef, R.string.update_rate_limited_toast, null);
+                    }
+                    return;
+                }
+                if (status != HttpURLConnection.HTTP_OK) {
+                    if (isManual || fromNotification) {
+                        notifyManualToast(activityRef, R.string.update_check_failed_toast, null);
+                    }
                     return;
                 }
 
                 String rawJson = readBoundedBody(conn);
                 if (rawJson == null || rawJson.isEmpty()) {
-                    if (isManual) notifyManualToast(activityRef, R.string.update_check_failed_toast, null);
+                    if (isManual || fromNotification) {
+                        notifyManualToast(activityRef, R.string.update_check_failed_toast, null);
+                    }
                     return;
                 }
 
                 final ReleaseInfo release = parseReleaseJson(rawJson, currentVersion, currentVersionCode);
                 if (release == null) {
-                    if (isManual) {
+                    clearStaleUpdateState(appContext);
+                    if (isManual || fromNotification) {
                         notifyManualToast(
                             activityRef,
                             R.string.update_up_to_date_toast,
@@ -298,16 +411,61 @@ public final class UpdateChecker {
                     return;
                 }
 
+                saveCachedReleaseJson(appContext, rawJson);
+
+                final String skippedTag = getSkippedTag(appContext);
+                if (!isManual && !fromNotification) {
+                    if (UpdateNotificationManager.hasNotificationPermission(appContext)) {
+                        UpdateNotificationManager.showUpdateNotification(
+                            appContext, release.tagName, skippedTag, false, release.forceUpdate
+                        );
+                    } else if (
+                        UpdateNotificationManager.shouldRequestPermission(appContext)
+                            && !UpdateVersionHelper.isSameVersion(
+                                UpdateNotificationManager.getNotifiedTag(appContext), release.tagName
+                            )
+                            && (release.forceUpdate
+                                || !UpdateVersionHelper.isSameVersion(skippedTag, release.tagName))
+                    ) {
+                        pendingPermissionRelease = release;
+                        AppCompatActivity permHost = activityRef.get();
+                        if (permHost instanceof MainActivity mainActivity && isHostUsable(mainActivity)) {
+                            mainActivity.runOnUiThread(mainActivity::requestNotificationPermissionOnce);
+                        }
+                    }
+                }
+
                 AppCompatActivity host = activityRef.get();
                 if (!isHostUsable(host)) return;
 
-                if (!isManual && !release.forceUpdate && isDismissedRecently(host, release.tagName)) {
-                    return;
+                boolean bypassSuppression = isManual || fromNotification;
+                if (!bypassSuppression) {
+                    SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                    String dismissedTag = prefs.getString(PREF_DISMISSED_TAG, "");
+                    long dismissedAt = prefs.getLong(PREF_DISMISSED_AT, 0L);
+                    boolean allowPrompt = UpdateVersionHelper.shouldShowAutoPrompt(
+                        release.tagName,
+                        dismissedTag,
+                        dismissedAt,
+                        skippedTag,
+                        System.currentTimeMillis(),
+                        LATER_COOLDOWN_MS,
+                        release.forceUpdate,
+                        sessionPromptCompleted
+                    );
+                    if (!allowPrompt) {
+                        return;
+                    }
                 }
 
-                host.runOnUiThread(() -> showUpdateDialogIfSafe(host, release, currentVersion, currentVersionCode, isManual));
+                host.runOnUiThread(() -> showUpdateDialogIfSafe(
+                    host, release, currentVersion, currentVersionCode, bypassSuppression, autoStartDownload
+                ));
             } catch (Throwable ignored) {
-                if (isManual) notifyManualToast(activityRef, R.string.update_check_failed_toast, null);
+                recordLastCheckedAt(appContext);
+                if (isManual || fromNotification) {
+                    notifyManualToast(activityRef, R.string.update_check_failed_toast, null);
+                }
             } finally {
                 if (conn != null) conn.disconnect();
                 checkInFlight.set(false);
@@ -327,12 +485,40 @@ public final class UpdateChecker {
         });
     }
 
-    private static boolean isDismissedRecently(@NonNull Context context, @NonNull String tagName) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String savedTag = prefs.getString(PREF_DISMISSED_TAG, "");
-        long savedAt = prefs.getLong(PREF_DISMISSED_AT, 0L);
-        if (!tagName.equalsIgnoreCase(savedTag)) return false;
-        return (System.currentTimeMillis() - savedAt) < LATER_COOLDOWN_MS;
+    private static void recordLastCheckedAt(@NonNull Context context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(PREF_LAST_CHECKED_AT, System.currentTimeMillis())
+            .apply();
+    }
+
+    private static void saveCachedReleaseJson(@NonNull Context context, @NonNull String rawJson) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(PREF_CACHED_RELEASE_JSON, rawJson)
+            .apply();
+    }
+
+    private static void clearStaleUpdateState(@NonNull Context context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(PREF_CACHED_RELEASE_JSON)
+            .remove(PREF_DISMISSED_TAG)
+            .remove(PREF_DISMISSED_AT)
+            .apply();
+        UpdateNotificationManager.clearNotifiedTag(context);
+        UpdateNotificationManager.cancelUpdateNotification(context);
+        if (!downloadInFlight.get()) {
+            File updateDir = new File(context.getCacheDir(), UPDATE_DIR_NAME);
+            safeDelete(new File(updateDir, UPDATE_PART_NAME));
+            safeDelete(new File(updateDir, UPDATE_FILE_NAME));
+        }
+    }
+
+    @NonNull
+    private static String getSkippedTag(@NonNull Context context) {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(PREF_SKIPPED_TAG, "");
     }
 
     private static void rememberDismissedTag(@NonNull Context context, @NonNull String tagName) {
@@ -341,6 +527,16 @@ public final class UpdateChecker {
             .putString(PREF_DISMISSED_TAG, tagName)
             .putLong(PREF_DISMISSED_AT, System.currentTimeMillis())
             .apply();
+    }
+
+    private static void rememberSkippedTag(@NonNull Context context, @NonNull String tagName) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(PREF_SKIPPED_TAG, tagName)
+            .putString(PREF_DISMISSED_TAG, tagName)
+            .putLong(PREF_DISMISSED_AT, System.currentTimeMillis())
+            .apply();
+        UpdateNotificationManager.cancelUpdateNotification(context);
     }
 
     @Nullable
@@ -441,13 +637,21 @@ public final class UpdateChecker {
         @NonNull ReleaseInfo release,
         @NonNull String currentVersion,
         long currentVersionCode,
-        boolean isManual
+        boolean bypassSuppression,
+        boolean autoStartDownload
     ) {
-        if ((!isManual && sessionPromptCompleted) || !isHostUsable(host)) {
+        if ((!bypassSuppression && sessionPromptCompleted) || !isHostUsable(host)) {
             return;
         }
         Dialog existing = activeDialogRef.get();
         if (existing != null && existing.isShowing()) {
+            if (autoStartDownload && release.hasDirectApk) {
+                DialogUi activeUi = activeDialogUiRef.get();
+                if (activeUi != null && activeUi.phase == DialogPhase.PROMPT) {
+                    UpdateNotificationManager.cancelUpdateNotification(host);
+                    startApkDownload(activeUi);
+                }
+            }
             return;
         }
 
@@ -462,13 +666,19 @@ public final class UpdateChecker {
             Window window = ui.dialog.getWindow();
             if (window != null) {
                 window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                window.setWindowAnimations(R.style.UpdateDialogAnimation);
                 DisplayMetrics dm = host.getResources().getDisplayMetrics();
-                int marginPx = dp(host, 36);
+                int marginPx = dp(host, 32);
                 int maxWidthPx = dp(host, 380);
                 int targetWidth = Math.min(dm.widthPixels - marginPx, maxWidthPx);
                 window.setLayout(targetWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
                 window.setGravity(Gravity.CENTER);
-                window.setDimAmount(isDark ? 0.72f : 0.50f);
+                window.setDimAmount(isDark ? 0.74f : 0.52f);
+            }
+
+            if (autoStartDownload && release.hasDirectApk) {
+                UpdateNotificationManager.cancelUpdateNotification(host);
+                startApkDownload(ui);
             }
         } catch (Throwable ignored) {
             sessionPromptCompleted = false;
@@ -491,20 +701,20 @@ public final class UpdateChecker {
         dialog.setCancelable(!release.forceUpdate);
         dialog.setCanceledOnTouchOutside(!release.forceUpdate);
 
-        int cardBg = Color.parseColor(isDark ? "#1D1C17" : "#FDF9F1");
-        int surfaceLow = Color.parseColor(isDark ? "#26251F" : "#F7F3EB");
-        int inkBorder = Color.parseColor(isDark ? "#525148" : "#1C1C17");
+        int cardBg = Color.parseColor(isDark ? "#181712" : "#FDF9F1");
+        int surfaceLow = Color.parseColor(isDark ? "#23211A" : "#F7F3EB");
+        int inkBorder = Color.parseColor(isDark ? "#5A574B" : "#1C1C17");
         int lipColor = Color.parseColor(isDark ? "#0C0B08" : "#1C1C17");
         int primary = Color.parseColor(isDark ? "#8AD7AB" : "#005535");
         int onPrimary = Color.parseColor(isDark ? "#003822" : "#FFFFFF");
         int primaryLip = Color.parseColor(isDark ? "#4D9F72" : "#00321E");
-        int textMain = Color.parseColor(isDark ? "#E6E2DA" : "#1C1C17");
+        int textMain = Color.parseColor(isDark ? "#EAE6DE" : "#1C1C17");
         int textMuted = Color.parseColor(isDark ? "#BFC9C0" : "#3F4942");
         int eyebrowBg = Color.parseColor(isDark ? "#3B2E12" : "#FDF4DC");
         int eyebrowText = Color.parseColor(isDark ? "#FFD479" : "#1C1C17");
         int eyebrowBorder = Color.parseColor(isDark ? "#8C6D23" : "#1C1C17");
         int latestPillBg = Color.parseColor(isDark ? "#163325" : "#E7F4EC");
-        int secondaryBg = Color.parseColor(isDark ? "#2B2A25" : "#ECE8E0");
+        int secondaryBg = Color.parseColor(isDark ? "#2A2820" : "#ECE8E0");
         int errorBg = Color.parseColor(isDark ? "#3B1E1F" : "#FDECEC");
         int errorText = Color.parseColor(isDark ? "#FFB4AB" : "#BA1A1A");
         int errorBorder = Color.parseColor(isDark ? "#93000A" : "#D9383A");
@@ -512,14 +722,12 @@ public final class UpdateChecker {
         root.setBackground(makeTactileBox(host, cardBg, inkBorder, lipColor, 20, 2, 5));
 
         View iconFrame = root.findViewById(R.id.update_icon_frame);
-        iconFrame.setBackground(makeRoundedBox(host, surfaceLow, inkBorder, 14, 2));
+        iconFrame.setBackground(makeRoundedBox(host, surfaceLow, isDark ? primary : inkBorder, 14, 2));
 
         TextView eyebrow = root.findViewById(R.id.update_eyebrow);
         eyebrow.setBackground(makeRoundedBox(host, eyebrowBg, eyebrowBorder, 99, 1));
         eyebrow.setTextColor(eyebrowText);
-        if (release.forceUpdate) {
-            eyebrow.setText("REQUIRED UPDATE");
-        }
+        eyebrow.setText(release.forceUpdate ? R.string.update_eyebrow_required : R.string.update_eyebrow);
 
         ((TextView) root.findViewById(R.id.update_title)).setTextColor(textMain);
         ((TextView) root.findViewById(R.id.update_subtitle)).setTextColor(textMuted);
@@ -548,11 +756,12 @@ public final class UpdateChecker {
         notesBody.setTextColor(textMain);
         notesBody.setText(release.displayNotes);
 
+        DisplayMetrics dm = host.getResources().getDisplayMetrics();
+        int maxNotesHeight = Math.min(dp(host, 150), Math.max(dp(host, 90), (int) (dm.heightPixels * 0.23f)));
         notesScroll.post(() -> {
-            int maxHeight = dp(host, 165);
-            if (notesScroll.getHeight() > maxHeight) {
+            if (notesScroll.getHeight() > maxNotesHeight) {
                 ViewGroup.LayoutParams lp = notesScroll.getLayoutParams();
-                lp.height = maxHeight;
+                lp.height = maxNotesHeight;
                 notesScroll.setLayoutParams(lp);
             }
         });
@@ -584,6 +793,18 @@ public final class UpdateChecker {
             securityNote.setText("No APK asset attached — opens GitHub Releases page");
         }
 
+        CheckBox dontRemindCheckBox = root.findViewById(R.id.update_dont_remind_checkbox);
+        dontRemindCheckBox.setTextColor(textMuted);
+        ColorStateList checkboxTint = new ColorStateList(
+            new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{}
+            },
+            new int[]{primary, textMuted}
+        );
+        dontRemindCheckBox.setButtonTintList(checkboxTint);
+        dontRemindCheckBox.setChecked(UpdateVersionHelper.isSameVersion(getSkippedTag(host), release.tagName));
+
         TextView primaryBtn = root.findViewById(R.id.update_btn_download);
         primaryBtn.setTextColor(onPrimary);
         primaryBtn.setBackground(makeTactileButton(host, primary, inkBorder, primaryLip, 12));
@@ -594,7 +815,7 @@ public final class UpdateChecker {
 
         DialogUi ui = new DialogUi(
             host, dialog, release, progressContainer, progressBar,
-            progressStatus, progressPct, progressBytes, errorBox, primaryBtn, secondaryBtn
+            progressStatus, progressPct, progressBytes, errorBox, dontRemindCheckBox, primaryBtn, secondaryBtn
         );
 
         setDialogPhase(ui, DialogPhase.PROMPT, null);
@@ -603,6 +824,7 @@ public final class UpdateChecker {
             if (ui.phase == DialogPhase.DOWNLOADING || ui.phase == DialogPhase.VERIFYING) {
                 return;
             }
+            UpdateNotificationManager.cancelUpdateNotification(host);
             if (!release.hasDirectApk) {
                 openReleasePage(host, release.downloadUrl);
                 if (!release.forceUpdate) dismissSafely(dialog);
@@ -625,7 +847,7 @@ public final class UpdateChecker {
                 return;
             }
             if (release.forceUpdate) return;
-            rememberDismissedTag(host, release.tagName);
+            persistDismissalChoice(host, release.tagName, dontRemindCheckBox.isChecked());
             dismissSafely(dialog);
         });
 
@@ -633,7 +855,7 @@ public final class UpdateChecker {
             if (ui.phase == DialogPhase.DOWNLOADING) {
                 cancelDownload.set(true);
             } else if (!release.forceUpdate) {
-                rememberDismissedTag(host, release.tagName);
+                persistDismissalChoice(host, release.tagName, dontRemindCheckBox.isChecked());
             }
         });
         dialog.setOnDismissListener(d -> {
@@ -646,8 +868,19 @@ public final class UpdateChecker {
         return ui;
     }
 
+    private static void persistDismissalChoice(@NonNull Context context, @NonNull String tagName, boolean skipVersion) {
+        if (skipVersion) {
+            rememberSkippedTag(context, tagName);
+        } else {
+            rememberDismissedTag(context, tagName);
+        }
+    }
+
     private static void setDialogPhase(@NonNull DialogUi ui, @NonNull DialogPhase phase, @Nullable String message) {
         ui.phase = phase;
+        boolean showDontRemind = !ui.release.forceUpdate
+            && (phase == DialogPhase.PROMPT || phase == DialogPhase.ERROR);
+        ui.dontRemindCheckBox.setVisibility(showDontRemind ? View.VISIBLE : View.GONE);
         switch (phase) {
             case PROMPT -> {
                 ui.progressContainer.setVisibility(View.GONE);
@@ -982,20 +1215,18 @@ public final class UpdateChecker {
         // 4. Signing certificate verification (ensures in-place upgrade preserves user data)
         Set<String> archiveCerts = extractCertSha256Set(archiveInfo);
         Set<String> installedCerts = extractCertSha256Set(installedInfo);
-        if (archiveCerts.isEmpty()) {
-            return "Update rejected: downloaded APK is unsigned.";
+        if (archiveCerts.isEmpty() || installedCerts.isEmpty()) {
+            return "Update rejected: could not verify APK signing certificate.";
         }
-        if (!installedCerts.isEmpty()) {
-            boolean matchFound = false;
-            for (String c : archiveCerts) {
-                if (installedCerts.contains(c)) {
-                    matchFound = true;
-                    break;
-                }
+        boolean matchFound = false;
+        for (String c : archiveCerts) {
+            if (installedCerts.contains(c)) {
+                matchFound = true;
+                break;
             }
-            if (!matchFound) {
-                return "Update rejected: APK signing certificate does not match this installation.";
-            }
+        }
+        if (!matchFound) {
+            return "Update rejected: APK signing certificate does not match this installation.";
         }
 
         return null;

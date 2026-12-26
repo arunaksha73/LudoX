@@ -1,5 +1,6 @@
 package com.ludotable.game;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -21,6 +22,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
 public class MainActivity extends AppCompatActivity {
@@ -32,12 +35,19 @@ public class MainActivity extends AppCompatActivity {
     private FrameLayout rootContainer;
     private WebView webView;
     private SocketMultiplayerManager multiplayer;
+    private ActivityResultLauncher<String> notificationPermissionLauncher;
     private boolean currentDark = false;
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        notificationPermissionLauncher = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(),
+            granted -> UpdateChecker.onNotificationPermissionResult(this, Boolean.TRUE.equals(granted))
+        );
+        UpdateNotificationManager.ensureChannel(this);
 
         rootContainer = new FrameLayout(this);
         rootContainer.setLayoutParams(new ViewGroup.LayoutParams(
@@ -116,7 +126,10 @@ public class MainActivity extends AppCompatActivity {
 
         multiplayer = new SocketMultiplayerManager(this, webView);
         webView.addJavascriptInterface(new LudoAndroidBridge(this, multiplayer), "AndroidBridge");
-        handleDeepLinkIntent(getIntent());
+        boolean openedFromUpdateNotif = handleUpdateNotificationIntent(getIntent());
+        if (!openedFromUpdateNotif) {
+            handleDeepLinkIntent(getIntent());
+        }
 
         rootContainer.addView(webView);
         setContentView(rootContainer);
@@ -151,7 +164,16 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        UpdateChecker.checkForUpdate(this);
+        if (!openedFromUpdateNotif) {
+            UpdateChecker.checkForUpdate(this);
+        }
+    }
+
+    public void requestNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        if (!UpdateNotificationManager.shouldRequestPermission(this)) return;
+        UpdateNotificationManager.markPermissionRequested(this);
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
     }
 
     public boolean isDarkTheme() {
@@ -230,7 +252,28 @@ public class MainActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleDeepLinkIntent(intent);
+        if (!handleUpdateNotificationIntent(intent)) {
+            handleDeepLinkIntent(intent);
+        }
+    }
+
+    private boolean handleUpdateNotificationIntent(Intent intent) {
+        if (intent == null) return false;
+        String action = intent.getStringExtra(UpdateNotificationManager.EXTRA_UPDATE_ACTION);
+        if (action == null || action.isEmpty()) {
+            action = intent.getAction();
+        }
+        boolean showDialog = UpdateNotificationManager.ACTION_SHOW_UPDATE_DIALOG.equals(action);
+        boolean autoDownload = UpdateNotificationManager.ACTION_DOWNLOAD_UPDATE.equals(action);
+        if (!showDialog && !autoDownload) return false;
+
+        String tag = intent.getStringExtra(UpdateNotificationManager.EXTRA_UPDATE_TAG);
+        UpdateChecker.queueNotificationAction(tag, autoDownload);
+        // Clear action/extras so configuration changes do not replay the notification intent
+        intent.setAction(Intent.ACTION_MAIN);
+        intent.removeExtra(UpdateNotificationManager.EXTRA_UPDATE_ACTION);
+        intent.removeExtra(UpdateNotificationManager.EXTRA_UPDATE_TAG);
+        return true;
     }
 
     private void handleDeepLinkIntent(Intent intent) {

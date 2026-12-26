@@ -365,4 +365,138 @@ describe('Rooms, Validation, Ready/Start & Authoritative Gameplay', () => {
     bReconn.socket.disconnect();
     c.socket.disconnect();
   });
+
+  it('blocks rejoining finished or departed matches while allowing reconnect after disconnect', async () => {
+    const isolated = createLudoServer({
+      configOverrides: { port: 0, disconnectGraceMs: 2500, turnTimeoutMs: 5000 },
+    });
+    await new Promise<void>((resolve) => isolated.httpServer.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(isolated.httpServer.address() as AddressInfo).port}`;
+    const connectIso = async (name: string, auth?: { playerId?: string; reconnectToken?: string }): Promise<TestClient> => {
+      const socket = ioClient(url, { transports: ['websocket'], reconnection: false });
+      await new Promise<void>((resolve, reject) => {
+        socket.once('connect', () => resolve());
+        socket.once('connect_error', reject);
+      });
+      const emitAck = (event: string, payload?: unknown) =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          socket.emit(event, payload ?? {}, (res: Record<string, unknown>) => resolve(res));
+        });
+      const authRes = await emitAck('session:auth', { name, avatar: 'crown', ...auth });
+      assert.equal(authRes.ok, true);
+      return { socket, playerId: String(authRes.playerId), token: String(authRes.reconnectToken), emitAck };
+    };
+
+    try {
+      const p1 = await connectIso('Stay1');
+      const p2 = await connectIso('Stay2');
+      const p3 = await connectIso('Leave3');
+
+      // 3P active match: p3 explicitly leaves, p2 only disconnects
+      const cr3 = await p1.emitAck('room:create', { maxPlayers: 3 });
+      const code3 = String(cr3.roomCode);
+      await p2.emitAck('room:join', { roomCode: code3 });
+      await p3.emitAck('room:join', { roomCode: code3 });
+      await p2.emitAck('room:ready', { ready: true });
+      await p3.emitAck('room:ready', { ready: true });
+      assert.equal((await p1.emitAck('room:start')).ok, true);
+
+      // p3 explicitly leaves -> departed -> blocked on both room:reconnect and room:join
+      assert.equal((await p3.emitAck('room:leave')).ok, true);
+      assert.equal(
+        (await p3.emitAck('room:reconnect', { roomCode: code3, playerId: p3.playerId, reconnectToken: p3.token })).ok,
+        false
+      );
+      assert.equal((await p3.emitAck('room:join', { roomCode: code3 })).ok, false);
+      const p3Auth = await p3.emitAck('session:auth', { playerId: p3.playerId, reconnectToken: p3.token });
+      assert.equal(p3Auth.activeRoomCode, null);
+
+      // p2 only disconnects -> still allowed to reconnect via room:reconnect AND room:join
+      p2.socket.disconnect();
+      await new Promise((r) => setTimeout(r, 80));
+      const p2Back = await connectIso('Stay2', { playerId: p2.playerId, reconnectToken: p2.token });
+      assert.equal(
+        (await p2Back.emitAck('room:reconnect', { roomCode: code3, playerId: p2.playerId, reconnectToken: p2.token })).ok,
+        true
+      );
+      assert.equal((await p2Back.emitAck('room:join', { roomCode: code3 })).ok, true);
+
+      // p2 leaves remaining 2-player active match -> match becomes finished; neither player may rejoin
+      assert.equal((await p2Back.emitAck('room:leave')).ok, true);
+      assert.equal(
+        (await p1.emitAck('room:reconnect', { roomCode: code3, playerId: p1.playerId, reconnectToken: p1.token })).ok,
+        false
+      );
+      assert.equal((await p1.emitAck('room:join', { roomCode: code3 })).ok, false);
+      const p1Auth = await p1.emitAck('session:auth', { playerId: p1.playerId, reconnectToken: p1.token });
+      assert.equal(p1Auth.activeRoomCode, null);
+
+      p1.socket.disconnect();
+      p2Back.socket.disconnect();
+      p3.socket.disconnect();
+    } finally {
+      await isolated.close();
+    }
+  });
+
+  it('rejects malformed input types and prevents pawnIdx coercion and name/avatar clobbering', async () => {
+    const isolated = createLudoServer({
+      configOverrides: { port: 0, disconnectGraceMs: 2500, turnTimeoutMs: 5000 },
+      rng: () => 6,
+    });
+    await new Promise<void>((resolve) => isolated.httpServer.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(isolated.httpServer.address() as AddressInfo).port}`;
+    const connectIso = async (name: string): Promise<TestClient> => {
+      const socket = ioClient(url, { transports: ['websocket'], reconnection: false });
+      await new Promise<void>((resolve, reject) => {
+        socket.once('connect', () => resolve());
+        socket.once('connect_error', reject);
+      });
+      const emitAck = (event: string, payload?: unknown) =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          socket.emit(event, payload ?? {}, (res: Record<string, unknown>) => resolve(res));
+        });
+      const authRes = await emitAck('session:auth', { name, avatar: 'star' });
+      assert.equal(authRes.ok, true);
+      return { socket, playerId: String(authRes.playerId), token: String(authRes.reconnectToken), emitAck };
+    };
+
+    try {
+      const a = await connectIso('ValidName');
+      const b = await connectIso('Other');
+
+      // Non-string name/avatar must not overwrite existing valid session values
+      const cr = await a.emitAck('room:create', { maxPlayers: 2, name: 12345, avatar: { bad: true } });
+      assert.equal(cr.ok, true);
+      const roomView = cr.room as PublicRoomView;
+      assert.equal(roomView.players[0].name, 'ValidName');
+      assert.equal(roomView.players[0].avatar, 'star');
+      const code = String(cr.roomCode);
+
+      // Non-string roomCode/playerId/reconnectToken fail safely without crashing
+      assert.equal((await b.emitAck('room:join', { roomCode: { evil: 1 } })).ok, false);
+      assert.equal((await b.emitAck('room:reconnect', { roomCode: 123456, playerId: [], reconnectToken: {} })).ok, false);
+
+      assert.equal((await b.emitAck('room:join', { roomCode: code, name: 99, avatar: false })).ok, true);
+      assert.equal((await b.emitAck('room:ready', { ready: true })).ok, true);
+      const started = await a.emitAck('room:start');
+      assert.equal(started.ok, true);
+      assert.equal((started.room as PublicRoomView).players[1].name, 'Other');
+      assert.equal((started.room as PublicRoomView).players[1].avatar, 'star');
+
+      // Roll a 6 so moving pawn 0 would be legal, then verify coerced pawnIdx values are rejected
+      assert.equal((await a.emitAck('game:roll', { actionId: 'bad-idx-roll' })).ok, true);
+      for (const badIdx of [null, false, '', '0', [0], 1.5, -1, 4]) {
+        const res = await a.emitAck('game:move', { pawnIdx: badIdx, actionId: `bad-${String(badIdx)}` });
+        assert.equal(res.ok, false, `Expected pawnIdx=${JSON.stringify(badIdx)} to be rejected`);
+      }
+      // Real numeric integer 0 still succeeds
+      assert.equal((await a.emitAck('game:move', { pawnIdx: 0, actionId: 'good-move-0' })).ok, true);
+
+      a.socket.disconnect();
+      b.socket.disconnect();
+    } finally {
+      await isolated.close();
+    }
+  });
 });

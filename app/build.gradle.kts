@@ -39,7 +39,7 @@ android {
         applicationId = "com.ludotable.game"
         minSdk = 24
         targetSdk = 36
-        versionCode = 201
+        versionCode = 202
         versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
