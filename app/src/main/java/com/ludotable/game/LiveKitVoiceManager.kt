@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.util.Log
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import io.livekit.android.AudioOptions
@@ -12,12 +13,20 @@ import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.RoomOptions
 import io.livekit.android.audio.AudioSwitchHandler
+import io.livekit.android.events.DisconnectReason
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
+import io.livekit.android.room.RoomException
 import io.livekit.android.room.participant.Participant
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,9 +55,18 @@ class LiveKitVoiceManager(
     private val multiplayer: SocketMultiplayerManager,
 ) {
     companion object {
+        private const val TAG = "LudoXVoice"
         private const val PREFS_NAME = "ludo_table_prefs"
         private const val PREF_MIC_PERM_REQUESTED = "voice_mic_perm_requested"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val JWT_REGEX = Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*")
+        private val SECRET_PARAM_REGEX = Regex(
+            "(?i)(access_token|join_request|reconnectToken|reconnect_token|token|api_?secret)=[^&\\s\"']+"
+        )
+        private val AUTH_HEADER_REGEX = Regex(
+            "(?i)(authorization\\s*[:=]\\s*(?:bearer\\s+)?)[^\\s,;\"']+"
+        )
+        private val WHITESPACE_REGEX = Regex("\\s+")
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -224,7 +242,13 @@ class LiveKitVoiceManager(
                     voiceState = if (localMuted) "muted" else "on"
                 }
                 emitState()
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
+                Log.e(
+                    TAG,
+                    "setMicrophoneEnabled($muted) failed: type=${t.javaClass.simpleName}, msg=${sanitizeForLog(t.message)}",
+                )
                 localMuted = previousMuted
                 voiceState = if (previousState == "on" || previousState == "muted") previousState else "error"
                 lastError = if (muted) {
@@ -247,10 +271,16 @@ class LiveKitVoiceManager(
         localMuted = !startUnmuted
         emitState()
 
+        Log.i(
+            TAG,
+            "connectAndConfigureMic start: room=$roomCode, startUnmuted=$startUnmuted, hasMicPerm=${hasMicPermission()}",
+        )
+
         connectJob = scope.launch {
             try {
                 val (serverUrl, token) = fetchLiveKitToken(roomCode)
                 if (destroyed || activeRoomCode != roomCode || !userWantsVoice) {
+                    Log.i(TAG, "connect aborted after token fetch: destroyed=$destroyed, roomChanged=${activeRoomCode != roomCode}, userWantsVoice=$userWantsVoice")
                     return@launch
                 }
 
@@ -270,11 +300,13 @@ class LiveKitVoiceManager(
                 room = newRoom
                 observeRoomEvents(newRoom, roomCode)
 
+                Log.i(TAG, "LiveKit Room.connect starting: room=$roomCode, url=${safeUrlForLog(serverUrl)}")
                 newRoom.connect(
                     url = serverUrl,
                     token = token,
                     options = ConnectOptions(autoSubscribe = true),
                 )
+                Log.i(TAG, "LiveKit Room.connect succeeded: room=$roomCode")
 
                 if (destroyed || activeRoomCode != roomCode || !userWantsVoice) {
                     releaseRoomInstance()
@@ -288,19 +320,25 @@ class LiveKitVoiceManager(
                     val enabled = newRoom.localParticipant.isMicrophoneEnabled
                     localMuted = !enabled
                     voiceState = if (enabled) "on" else "muted"
+                    Log.i(TAG, "Mic enable after connect: enabled=$enabled")
                 } else {
                     newRoom.localParticipant.setMicrophoneEnabled(false)
                     voiceState = "muted"
                 }
                 lastError = ""
                 emitState()
+            } catch (ce: CancellationException) {
+                Log.i(TAG, "connect cancelled: room=$roomCode")
+                releaseRoomInstance()
+                throw ce
             } catch (t: Throwable) {
+                val formatted = formatConnectError(t)
+                Log.e(TAG, "LiveKit connect exception: room=$roomCode, ${describeThrowableForLog(t)}")
                 releaseRoomInstance()
                 if (!destroyed && activeRoomCode == roomCode) {
                     voiceState = "error"
                     localMuted = true
-                    lastError = t.message?.takeIf { it.isNotBlank() }
-                        ?: "Could not connect to voice chat."
+                    lastError = formatted
                     emitState()
                 }
             } finally {
@@ -331,16 +369,26 @@ class LiveKitVoiceManager(
                         emitState()
                     }
                     is RoomEvent.Reconnecting -> {
+                        Log.i(TAG, "RoomEvent.Reconnecting: room=$roomCode")
                         voiceState = "connecting"
                         emitState()
                     }
                     is RoomEvent.Reconnected -> {
+                        Log.i(TAG, "RoomEvent.Reconnected: room=$roomCode")
                         syncLocalMicState(targetRoom)
                         lastError = ""
                         emitState()
                     }
                     is RoomEvent.Disconnected -> {
                         activeSpeakers = emptySet()
+                        Log.w(
+                            TAG,
+                            "RoomEvent.Disconnected: room=$roomCode, reason=${event.reason}, error=${event.error?.let(::describeThrowableForLog) ?: "none"}",
+                        )
+                        // Do not overwrite an active connect failure with a generic disconnect message.
+                        if (event.reason == DisconnectReason.JOIN_FAILURE && (connectJob?.isActive == true || voiceState == "error")) {
+                            return@collect
+                        }
                         if (userWantsVoice && activeRoomCode == roomCode && !destroyed) {
                             voiceState = "error"
                             lastError = "Voice chat disconnected. Tap Mic to reconnect."
@@ -350,9 +398,14 @@ class LiveKitVoiceManager(
                         emitState()
                     }
                     is RoomEvent.FailedToConnect -> {
+                        val formatted = formatConnectError(event.error)
+                        Log.e(
+                            TAG,
+                            "RoomEvent.FailedToConnect: room=$roomCode, ${describeThrowableForLog(event.error)}",
+                        )
                         voiceState = "error"
                         localMuted = true
-                        lastError = "Failed to connect to voice chat."
+                        lastError = formatted
                         emitState()
                     }
                     else -> Unit
@@ -373,11 +426,16 @@ class LiveKitVoiceManager(
         withContext(Dispatchers.IO) {
             val playerId = multiplayer.playerId.orEmpty().trim()
             val reconnectToken = multiplayer.reconnectToken.orEmpty().trim()
+            val baseUrl = OnlineConfig.SERVER_URL.trimEnd('/')
+            Log.i(
+                TAG,
+                "Token request start: room=$roomCode, endpoint=${safeUrlForLog(baseUrl)}/api/livekit/token, hasPlayerId=${playerId.isNotEmpty()}, hasReconnectToken=${reconnectToken.isNotEmpty()}",
+            )
             if (playerId.isEmpty() || reconnectToken.isEmpty()) {
+                Log.w(TAG, "Token request aborted: missing player credentials")
                 throw IOException("Connect to the online room before enabling voice chat.")
             }
 
-            val baseUrl = OnlineConfig.SERVER_URL.trimEnd('/')
             val bodyJson = JSONObject()
                 .put("roomCode", roomCode)
                 .put("playerId", playerId)
@@ -395,6 +453,8 @@ class LiveKitVoiceManager(
                     val serverMsg = runCatching {
                         JSONObject(raw).optString("error", "")
                     }.getOrDefault("").trim()
+                    val safeServerMsg = sanitizeForLog(serverMsg, 140)
+                    Log.e(TAG, "Token request failed: http=${resp.code}, serverError=$safeServerMsg")
                     val fallback = when (resp.code) {
                         401 -> "Online session expired. Please reconnect."
                         403 -> "Voice chat is not available for this room."
@@ -403,16 +463,22 @@ class LiveKitVoiceManager(
                         503 -> "Voice chat is not configured on the server yet."
                         else -> "Unable to join voice chat (HTTP ${resp.code})."
                     }
-                    throw IOException(serverMsg.ifEmpty { fallback })
+                    throw IOException(safeServerMsg.ifEmpty { fallback })
                 }
 
                 val json = JSONObject(raw)
-                val serverUrl = json.optString("serverUrl", "").trim()
+                val rawServerUrl = json.optString("serverUrl", "").trim()
                 val token = json.optString("token", "").trim()
-                if ((!serverUrl.startsWith("wss://") && !serverUrl.startsWith("ws://")) || token.isEmpty()) {
-                    throw IOException("Invalid voice chat token response.")
+                val normalizedUrl = sanitizeLiveKitServerUrl(rawServerUrl)
+                val tokenLooksJwt = token.split('.').size == 3
+                Log.i(
+                    TAG,
+                    "Token response ok: http=${resp.code}, url=${safeUrlForLog(normalizedUrl.ifEmpty { rawServerUrl })}, normalized=${normalizedUrl.isNotEmpty()}, hasToken=${token.isNotEmpty()}, jwtFormat=$tokenLooksJwt",
+                )
+                if (normalizedUrl.isEmpty() || token.isEmpty() || !tokenLooksJwt) {
+                    throw IOException("Invalid voice chat token response from server.")
                 }
-                serverUrl to token
+                normalizedUrl to token
             }
         }
 
@@ -513,6 +579,113 @@ class LiveKitVoiceManager(
                 .put("muted", muted)
                 .put("speaking", speaking),
         )
+    }
+
+    private fun sanitizeLiveKitServerUrl(raw: String): String {
+        var cleaned = raw.trim()
+        if (cleaned.length >= 2 &&
+            ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+                (cleaned.startsWith('\'') && cleaned.endsWith('\'')))
+        ) {
+            cleaned = cleaned.substring(1, cleaned.length - 1).trim()
+        }
+        if (cleaned.isEmpty()) return ""
+        val uri = runCatching { URI(cleaned) }.getOrNull() ?: return ""
+        val normalizedScheme = when (uri.scheme?.lowercase()) {
+            "https", "wss" -> "wss"
+            "http", "ws" -> "ws"
+            else -> return ""
+        }
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return ""
+        val authority = if (uri.port > 0) "$host:${uri.port}" else host
+        val segments = uri.rawPath.orEmpty()
+            .split('/')
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+        while (segments.isNotEmpty()) {
+            val last = segments.last().lowercase()
+            if (last == "validate") {
+                segments.removeAt(segments.lastIndex)
+                continue
+            }
+            if (last == "v1" && segments.size >= 2 && segments[segments.size - 2].lowercase() == "rtc") {
+                segments.removeAt(segments.lastIndex)
+                segments.removeAt(segments.lastIndex)
+                continue
+            }
+            if (last == "rtc") {
+                segments.removeAt(segments.lastIndex)
+                continue
+            }
+            break
+        }
+        val pathPart = if (segments.isNotEmpty()) "/" + segments.joinToString("/") else ""
+        return "$normalizedScheme://$authority$pathPart"
+    }
+
+    private fun safeUrlForLog(raw: String): String {
+        val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return "<invalid-url>"
+        val scheme = uri.scheme?.lowercase()?.takeIf { it.isNotBlank() } ?: return "<invalid-url>"
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return "<invalid-url>"
+        val portPart = if (uri.port > 0) ":${uri.port}" else ""
+        val pathPart = uri.rawPath.orEmpty().trimEnd('/')
+        return "$scheme://$host$portPart$pathPart"
+    }
+
+    private fun sanitizeForLog(raw: String?, maxLen: Int = 240): String {
+        if (raw.isNullOrBlank()) return ""
+        var out = raw
+        out = JWT_REGEX.replace(out, "<redacted-token>")
+        out = SECRET_PARAM_REGEX.replace(out) { "${it.groupValues[1]}=<redacted>" }
+        out = AUTH_HEADER_REGEX.replace(out) { "${it.groupValues[1]}<redacted>" }
+        out = WHITESPACE_REGEX.replace(out, " ").trim()
+        return if (out.length > maxLen) out.substring(0, maxLen) + "…" else out
+    }
+
+    private fun describeThrowableForLog(t: Throwable): String {
+        val status = (t as? RoomException.ConnectException)?.statusCode
+        val msg = sanitizeForLog(t.message, 220)
+        val cause = t.cause
+        val causeDesc = if (cause != null && cause !== t) {
+            ", cause=${cause.javaClass.simpleName}(${sanitizeForLog(cause.message, 160)})"
+        } else {
+            ""
+        }
+        val statusDesc = if (status != null) ", status=$status" else ""
+        return "type=${t.javaClass.simpleName}$statusDesc, msg=$msg$causeDesc"
+    }
+
+    private fun formatConnectError(error: Throwable): String {
+        val status = (error as? RoomException.ConnectException)?.statusCode
+        val detail = sanitizeForLog(error.message, 120)
+        val rootCause = error.cause ?: error
+        val combined = "$detail ${sanitizeForLog(rootCause.message, 120)}".lowercase()
+
+        return when {
+            status == 401 || status == 403 ->
+                "Voice auth rejected (HTTP $status). Check server LiveKit API key/secret."
+            status == 404 ->
+                "Voice endpoint not found (HTTP 404). Check server LiveKit URL."
+            status == 200 || combined.contains("expected http 101") ->
+                "Voice handshake rejected (HTTP 200). Check server LiveKit URL."
+            error is UnknownHostException || rootCause is UnknownHostException ->
+                "Cannot reach voice server (DNS lookup failed)."
+            error is SocketTimeoutException || rootCause is SocketTimeoutException ||
+                error is TimeoutException || rootCause is TimeoutException ->
+                "Voice server connection timed out. Tap Mic to retry."
+            error is SSLException || rootCause is SSLException ->
+                "Secure voice connection failed (TLS/SSL error)."
+            combined.contains("cleartext") || combined.contains("not permitted") ->
+                "Voice server must use wss:// (secure connection)."
+            status != null && detail.isNotBlank() ->
+                "Voice connection failed (HTTP $status): $detail"
+            status != null ->
+                "Voice connection failed (HTTP $status)."
+            detail.isNotBlank() ->
+                if (detail.length > 140) detail.substring(0, 140) + "…" else detail
+            else ->
+                "Failed to connect to voice chat (${error.javaClass.simpleName})."
+        }
     }
 
     private fun resolveRoomCode(raw: String?): String {

@@ -73,7 +73,7 @@ export function loadConfig(overrides?: Partial<ServerConfig>): ServerConfig {
     disconnectGraceMs: parseIntEnv('DISCONNECT_GRACE_MS', 45 * 1000, 1000),
     turnTimeoutMs: parseIntEnv('TURN_TIMEOUT_MS', 30 * 1000, 1000),
     stateFilePath: (process.env.STATE_FILE_PATH ?? '').trim(),
-    livekitUrl: stripTrailingSlash((process.env.LIVEKIT_URL ?? '').trim()),
+    livekitUrl: stripTrailingSlash((process.env.LIVEKIT_URL ?? '').trim().replace(/^["'](.*)["']$/, '$1').trim()),
     livekitApiKey: (process.env.LIVEKIT_API_KEY ?? '').trim(),
     livekitApiSecret: (process.env.LIVEKIT_API_SECRET ?? '').trim(),
     livekitTokenTtlSec: parseIntEnv('LIVEKIT_TOKEN_TTL_SEC', 3600, 60),

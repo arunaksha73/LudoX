@@ -122,8 +122,9 @@ export function registerWebRoutes(app, config, store, matchmaker, limiter, start
                 token: result.token,
             });
         }
-        catch {
-            console.error('[LudoX Server] LiveKit token generation failed.');
+        catch (err) {
+            const errType = err instanceof Error ? err.name : typeof err;
+            console.error(`[LudoX Server] LiveKit token generation failed (errorType=${errType}).`);
             res.status(500).json({ error: 'Failed to generate voice chat token.' });
         }
     });

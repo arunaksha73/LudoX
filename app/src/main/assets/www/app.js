@@ -2138,6 +2138,7 @@
   function handleVoiceEvent(eventName, payload) {
     if (eventName !== 'state' || !payload || typeof payload !== 'object') return;
     const prevState = voiceState;
+    const prevError = voiceError;
     voiceState = String(payload.state || 'off');
     voiceError = String(payload.error || '');
     voiceParticipants = (payload.participants && typeof payload.participants === 'object') ? payload.participants : {};
@@ -2145,8 +2146,8 @@
     if (isOnlineGame && currentScreen === 'active-board' && activeMatch) {
       renderTrays();
     }
-    if (voiceError && voiceState !== prevState && (voiceState === 'error' || voiceState === 'permission_denied' || voiceState === 'permission_permanently_denied')) {
-      showToast(voiceError, 2800);
+    if (voiceError && (voiceState !== prevState || voiceError !== prevError) && (voiceState === 'error' || voiceState === 'permission_denied' || voiceState === 'permission_permanently_denied')) {
+      showToast(voiceError, 3600);
     }
   }
 

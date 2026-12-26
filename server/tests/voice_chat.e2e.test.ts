@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import { io as ioClient, type Socket } from 'socket.io-client';
 import { createLudoServer, type LudoServerInstance } from '../src/index.js';
+import { normalizeLiveKitUrl } from '../src/livekit.js';
 import type { ChatMessage } from '../src/roomStore.js';
 
 interface TestClient {
@@ -137,6 +138,7 @@ describe('LiveKit token endpoint & room isolation', () => {
     assert.equal(videoA.room, `LudoX_${codeA}`);
     assert.equal(videoA.roomJoin, true);
     assert.equal(videoA.canPublish, true);
+    assert.deepEqual(videoA.canPublishSources, ['microphone']);
     assert.equal(videoA.canSubscribe, true);
     assert.equal(videoA.canPublishData, false);
     assert.ok(Number(claimsA.exp) > Number(claimsA.nbf));
@@ -199,6 +201,70 @@ describe('LiveKit token endpoint & room isolation', () => {
       p.socket.disconnect();
     } finally {
       await unconf.close();
+    }
+  });
+
+  it('normalizes LiveKit URLs and rejects invalid ones with 503', async () => {
+    assert.equal(normalizeLiveKitUrl('wss://example.livekit.cloud/'), 'wss://example.livekit.cloud');
+    assert.equal(normalizeLiveKitUrl('wss://example.livekit.cloud/rtc'), 'wss://example.livekit.cloud');
+    assert.equal(normalizeLiveKitUrl('wss://example.livekit.cloud/rtc/v1'), 'wss://example.livekit.cloud');
+    assert.equal(normalizeLiveKitUrl('wss://example.livekit.cloud/rtc/validate'), 'wss://example.livekit.cloud');
+    assert.equal(normalizeLiveKitUrl('"https://example.livekit.cloud/rtc/"'), 'wss://example.livekit.cloud');
+    assert.equal(normalizeLiveKitUrl("  'wss://example.livekit.cloud/livekit/rtc/v1?foo=bar'  "), 'wss://example.livekit.cloud/livekit');
+    assert.equal(normalizeLiveKitUrl('http://127.0.0.1:7880/rtc'), 'ws://127.0.0.1:7880');
+    assert.equal(normalizeLiveKitUrl('not-a-url'), '');
+    assert.equal(normalizeLiveKitUrl('ftp://example.livekit.cloud'), '');
+    assert.equal(normalizeLiveKitUrl('wss://'), '');
+
+    const withRtcSuffix = createLudoServer({
+      configOverrides: {
+        port: 0,
+        livekitUrl: '"https://example-test.livekit.cloud/rtc/"',
+        livekitApiKey: TEST_LIVEKIT_KEY,
+        livekitApiSecret: TEST_LIVEKIT_SECRET,
+      },
+    });
+    await new Promise<void>((resolve) => withRtcSuffix.httpServer.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(withRtcSuffix.httpServer.address() as AddressInfo).port}`;
+    try {
+      const p = await connectClient(url, 'NormalizedVoice');
+      const cr = await p.emitAck('room:create', { maxPlayers: 2 });
+      const res = await fetch(`${url}/api/livekit/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomCode: cr.roomCode, playerId: p.playerId, reconnectToken: p.token }),
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { serverUrl: string; token: string };
+      assert.equal(body.serverUrl, 'wss://example-test.livekit.cloud');
+      assert.equal(body.token.split('.').length, 3);
+      p.socket.disconnect();
+    } finally {
+      await withRtcSuffix.close();
+    }
+
+    const badUrl = createLudoServer({
+      configOverrides: {
+        port: 0,
+        livekitUrl: 'ftp://example-test.livekit.cloud',
+        livekitApiKey: TEST_LIVEKIT_KEY,
+        livekitApiSecret: TEST_LIVEKIT_SECRET,
+      },
+    });
+    await new Promise<void>((resolve) => badUrl.httpServer.listen(0, '127.0.0.1', resolve));
+    const badBase = `http://127.0.0.1:${(badUrl.httpServer.address() as AddressInfo).port}`;
+    try {
+      const p = await connectClient(badBase, 'BadUrlVoice');
+      const cr = await p.emitAck('room:create', { maxPlayers: 2 });
+      const res = await fetch(`${badBase}/api/livekit/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomCode: cr.roomCode, playerId: p.playerId, reconnectToken: p.token }),
+      });
+      assert.equal(res.status, 503);
+      p.socket.disconnect();
+    } finally {
+      await badUrl.close();
     }
   });
 });
